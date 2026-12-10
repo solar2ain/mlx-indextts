@@ -1,7 +1,7 @@
 [project]
 name = "mlx-indextts"
 version = "0.1.0"
-description = "IndexTTS for Apple Silicon using MLX"
+description = "IndexTTS 1.5, 2.0 and 2.5 for Apple Silicon using MLX"
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.10"
@@ -44,6 +44,15 @@ v2 = [
     "omegaconf>=2.3.0",
     "librosa>=0.10.0",
     "einops>=0.8.0",
+]
+v25 = [
+    "mlx-indextts[v2]",
+    "tiktoken>=0.8.0",
+    "fugashi>=1.2.0",
+    "unidic-lite>=1.0.0",
+]
+qwen = [
+    "mlx-lm>=0.24.0",
 ]
 dev = [
     "pytest>=7.0.0",
