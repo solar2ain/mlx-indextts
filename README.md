@@ -4,11 +4,11 @@ IndexTTS for Apple Silicon using MLX. Zero-shot text-to-speech with voice clonin
 
 ## Features
 
-- Run IndexTTS 1.5/2.0 natively on Apple Silicon
+- Run IndexTTS 1.5, 2.0, and 2.5 on Apple Silicon
 - RTF ~0.5 (2x faster than real-time on M2 Max)
 - Voice cloning from reference audio
 - **v2.0**: Emotion control (8 emotions)
-- Auto-detect model version (1.5/2.0)
+- Auto-detect model version (1.5/2.0/2.5)
 
 ## Requirements
 
@@ -116,6 +116,39 @@ uv run mlx-indextts generate \
 
 **Note**: v1.5 and v2.0 speaker files are incompatible - each version requires its own .npz file.
 
+### IndexTTS 2.5
+
+IndexTTS 2.5 uses a different tokenizer and codec from 2.0. Use a separate
+model directory and regenerate any speaker caches for the new model.
+
+```bash
+uv sync --extra v25
+
+uv run --extra v25 hf download IndexTeam/IndexTTS-2.5 \
+    --revision d0aa86e75bb6f3437f3831e95056fa72842d89ef \
+    --local-dir models/IndexTTS-2.5-source
+uv run --extra v25 mlx-indextts convert \
+    --model-dir models/IndexTTS-2.5-source \
+    -o models/mlx-IndexTTS-2.5-8bit --quantize 8
+uv run --extra v25 mlx-indextts generate \
+    -m models/mlx-IndexTTS-2.5-8bit -r reference.wav \
+    --language zh -t "你好，欢迎使用语音合成。" -o output.wav
+```
+
+Use `--language auto` (the default) or select `zh`, `en`, `ja`, `es`, or
+`ar`. The 2.5 Python API is `from mlx_indextts import IndexTTSv25`.
+`IndexTTSv25.stream()` yields a waveform after each completed text segment.
+Use `speaker` to write a versioned `.npz` cache and pass it to `generate -r`.
+
+For 2.5 emotion control, choose an explicit `--emotion`, a separate
+`--emotion-reference-audio`, or text emotion with `--emo-text`. Text emotion
+requires the `qwen` extra and converted Qwen emotion weights supplied with
+`--qwen-model`. `--duration-factor` controls speech duration in the model.
+`--speed` changes playback speed after synthesis.
+
+The upstream weights are distributed under their own model license. See the
+[official model card](https://huggingface.co/IndexTeam/IndexTTS-2.5) for its terms.
+
 ## Python API
 
 ```python
@@ -211,3 +244,5 @@ MIT License
 - [MLX](https://github.com/ml-explore/mlx) - Apple's ML framework
 
 Thanks to [Jup33Q](https://github.com/Jup33Q/mlx-indextts/commit/4f7e2fd) for the offline model-loading changes, [oc007us](https://github.com/oc007us/mlx-indextts/commit/0840c6a) for identifying the missing dependency, and [samni728](https://github.com/samni728/mlx-indextts2.5/commit/297e303) for the CAMPPlus loading fix.
+
+Thanks to [vanch007 and contributors](https://github.com/vanch007/mlx-indextts2/pull/3) for the 2.5 MLX port, tokenizer, conversion, and speaker-cache work imported from [a766636](https://github.com/vanch007/mlx-indextts2/commit/a7666367b8551656a2029ad75f259cb5e4936b3b). The 2.0 sampling changes also build on the work of [alexthecarp](https://github.com/alexthecarp/mlx-indextts/commit/c610832) and [zjhChester](https://github.com/zjhChester/mlx-indextts/commit/bf9c942).

@@ -5,13 +5,21 @@ import sys
 from pathlib import Path
 
 from mlx_indextts.generation_options import validate_speed
+from mlx_indextts.model_version import (
+    V25_LANGUAGES,
+    V25_TOKENIZER,
+    detect_converted_version,
+    detect_source_version,
+)
 
 
 def detect_pytorch_version(model_dir: Path) -> str:
     """Detect IndexTTS version from PyTorch model directory.
 
-    Returns '2.0' if s2mel.pth exists, otherwise '1.5'.
+    Check 2.5 markers before the 2.0 S2Mel checkpoint.
     """
+    if (model_dir / "codec.pth").exists() or (model_dir / V25_TOKENIZER).exists():
+        return detect_source_version(model_dir)
     if (model_dir / "s2mel.pth").exists():
         return "2.0"
     return "1.5"
@@ -20,8 +28,13 @@ def detect_pytorch_version(model_dir: Path) -> str:
 def detect_mlx_version(model_dir: Path) -> str:
     """Detect IndexTTS version from MLX model directory.
 
-    Returns '2.0' if s2mel.safetensors exists, otherwise '1.5'.
+    Check 2.5 artifacts before falling back to the legacy model layouts.
     """
+    if any(
+        (model_dir / name).exists()
+        for name in ("model_manifest.json", "codec.safetensors", V25_TOKENIZER)
+    ):
+        return detect_converted_version(model_dir)
     if (model_dir / "s2mel.safetensors").exists():
         return "2.0"
     return "1.5"
@@ -42,6 +55,26 @@ def convert_command(args):
 
     print(f"Detected IndexTTS version: {version}")
 
+    if version == "2.5":
+        from mlx_indextts.convert_v25 import INDEXTTS_V25_SOURCE_REVISION, convert_model_v25
+
+        if args.config and Path(args.config).resolve() != (model_dir / "config.yaml").resolve():
+            raise ValueError("2.5 conversion reads config.yaml from the source model directory")
+        convert_model_v25(
+            model_dir,
+            args.output,
+            dtype=args.dtype or "float16",
+            quantize_bits=quantize_bits,
+            group_size=args.group_size,
+            source_revision=args.source_revision or INDEXTTS_V25_SOURCE_REVISION,
+            resume=args.resume,
+            force=args.force,
+        )
+        return
+
+    if args.dtype or args.source_revision or args.group_size != 64 or not args.resume or args.force:
+        raise ValueError("dtype, group size, source revision, resume and force options require IndexTTS 2.5")
+
     if version == "2.0":
         from mlx_indextts.convert_v2 import convert_model as convert_model_v2
         convert_model_v2(
@@ -59,6 +92,17 @@ def convert_command(args):
             config_path=args.config,
             quantize_bits=quantize_bits,
         )
+
+
+def _v2_engine(version: str):
+    if version == "2.5":
+        from mlx_indextts.generate_v25 import IndexTTSv25
+
+        return IndexTTSv25
+
+    from mlx_indextts.generate_v2 import IndexTTSv2
+
+    return IndexTTSv2
 
 
 def generate_command(args):
@@ -80,13 +124,22 @@ def generate_command(args):
         v2_only_params.append('--cfg-rate')
 
     if version == "1.5" and v2_only_params:
-        print(f"Error: Parameters {v2_only_params} are only available for IndexTTS 2.0 models.")
+        print(f"Error: Parameters {v2_only_params} are available for IndexTTS 2.0 and 2.5 models.")
         print("Detected model version: 1.5")
         sys.exit(1)
 
+    if version != "2.5" and (
+        args.language != "auto"
+        or args.emotion_reference_audio
+        or args.emo_text is not None
+        or args.qwen_model
+        or args.duration_factor != 1.0
+    ):
+        raise ValueError("Language, emotion-reference, text emotion and duration controls require IndexTTS 2.5")
+
     # Default temperature based on version
     if args.temperature is None:
-        temperature = 0.8 if version == "2.0" else 1.0
+        temperature = 1.0 if version == "1.5" else 0.8
     else:
         temperature = args.temperature
 
@@ -95,11 +148,11 @@ def generate_command(args):
     if args.max_tokens is not None:
         max_tokens = args.max_tokens
     else:
-        max_tokens = 1500 if version == "2.0" else 800
+        max_tokens = 800 if version == "1.5" else 1500
 
     # Default memory limit based on version
     memory_limit = args.memory_limit
-    if memory_limit is None:
+    if memory_limit is None and version != "2.5":
         memory_limit = 12.0 if version == "2.0" else 8.0
 
     # Get max_text_tokens_per_segment (default 120)
@@ -115,16 +168,28 @@ def generate_command(args):
 
     print(f"Using IndexTTS {version}")
 
-    if version == "2.0":
-        from mlx_indextts.generate_v2 import IndexTTSv2
-
-        tts = IndexTTSv2(
+    if version in {"2.0", "2.5"}:
+        engine_class = _v2_engine(version)
+        model_options = {}
+        generation_options = {}
+        if version == "2.5":
+            if args.qwen_model:
+                model_options["qwen_model_path"] = args.qwen_model
+            generation_options = {
+                "language": args.language,
+                "emotion_reference_audio": args.emotion_reference_audio,
+                "use_emo_text": args.emo_text is not None,
+                "emo_text": args.emo_text,
+                "duration_factor": args.duration_factor,
+            }
+        tts = engine_class(
             model_dir=args.model,
             memory_limit_gb=memory_limit,
             quantize_bits=quantize_bits,
+            **model_options,
         )
 
-        audio = tts.generate(
+        tts.generate(
             text=args.text,
             reference_audio=args.ref_audio,
             output_path=args.output,
@@ -142,7 +207,8 @@ def generate_command(args):
             seed=getattr(args, 'seed', None),
             verbose=args.verbose,
             segment_overlap_ms=getattr(args, 'segment_overlap', 50),
-            speed=getattr(args, 'speed', 1.0),
+            speed=args.speed,
+            **generation_options,
         )
     else:
         from mlx_indextts.generate import IndexTTS
@@ -194,13 +260,9 @@ def speaker_command(args):
     print(f"Using IndexTTS {version}")
     print(f"Loading model from {args.model}...")
 
-    if version == "2.0":
-        from mlx_indextts.generate_v2 import IndexTTSv2
-
-        tts = IndexTTSv2(
-            model_dir=args.model,
-            memory_limit_gb=args.memory_limit,
-        )
+    if version in {"2.0", "2.5"}:
+        model_options = {} if args.memory_limit is None else {"memory_limit_gb": args.memory_limit}
+        tts = _v2_engine(version)(model_dir=args.model, **model_options)
 
         print(f"Computing speaker conditioning from {args.ref_audio}...")
         start = time.perf_counter()
@@ -230,14 +292,14 @@ def main():
     """Main entry point for CLI."""
     parser = argparse.ArgumentParser(
         prog="mlx-indextts",
-        description="IndexTTS for Apple Silicon using MLX (supports v1.5 and v2.0)",
+        description="IndexTTS for Apple Silicon using MLX (supports v1.5, v2.0 and v2.5)",
     )
     subparsers = parser.add_subparsers(dest="command", help="Available commands")
 
     # Convert command (auto-detect version)
     convert_parser = subparsers.add_parser(
         "convert",
-        help="Convert PyTorch model to MLX format (auto-detects v1.5/v2.0)",
+        help="Convert PyTorch model to MLX format (auto-detects v1.5/v2.0/v2.5)",
     )
     convert_parser.add_argument(
         "--model-dir",
@@ -265,12 +327,17 @@ def main():
         default="fp32",
         help="Quantization bits: 4, 8, or fp32 (GPT only, default: fp32)",
     )
+    convert_parser.add_argument("--dtype", choices=("float16", "float32"), help="[2.5] Weight type (default: float16)")
+    convert_parser.add_argument("--group-size", type=int, default=64, help="[2.5] GPT quantization group size")
+    convert_parser.add_argument("--source-revision", help="[2.5] Record the source snapshot revision")
+    convert_parser.add_argument("--resume", action=argparse.BooleanOptionalAction, default=True, help="[2.5] Reuse a matching partial conversion")
+    convert_parser.add_argument("--force", action="store_true", help="[2.5] Archive an existing conversion before replacing it")
     convert_parser.set_defaults(func=convert_command)
 
     # Generate command (auto-detect version)
     generate_parser = subparsers.add_parser(
         "generate",
-        help="Generate speech from text (auto-detects v1.5/v2.0)",
+        help="Generate speech from text (auto-detects v1.5/v2.0/v2.5)",
     )
     generate_parser.add_argument(
         "--model",
@@ -385,25 +452,25 @@ def main():
         "--diffusion-steps",
         type=int,
         default=25,
-        help="[v2.0 only] S2Mel diffusion/CFM sampling steps (default: 25)",
+        help="[v2.0/2.5] S2Mel diffusion/CFM sampling steps (default: 25)",
     )
     generate_parser.add_argument(
         "--cfg-rate",
         type=float,
         default=0.7,
-        help="[v2.0 only] Classifier-Free Guidance rate (default: 0.7)",
+        help="[v2.0/2.5] Classifier-Free Guidance rate (default: 0.7)",
     )
     generate_parser.add_argument(
         "--emotion",
         type=str,
         default=None,
-        help="[v2.0 only] Emotion: happy/sad/angry/afraid/disgusted/melancholic/surprised/calm, or 'happy:0.8,sad:0.2'",
+        help="[v2.0/2.5] Emotion: happy/sad/angry/afraid/disgusted/melancholic/surprised/calm, or 'happy:0.8,sad:0.2'",
     )
     generate_parser.add_argument(
         "--emo-alpha",
         type=float,
         default=0.6,
-        help="[v2.0 only] Emotion intensity 0.0-1.0 (0=reference audio, 1=full specified, default: 0.6)",
+        help="[v2.0/2.5] Emotion intensity 0.0-1.0 (0=reference audio, 1=full specified, default: 0.6)",
     )
     generate_parser.add_argument(
         "--speed",
@@ -411,6 +478,11 @@ def main():
         default=1.0,
         help="Playback speed 0.5-2.0 (default: 1.0). Time-stretch without pitch change.",
     )
+    generate_parser.add_argument("--language", choices=("auto", *V25_LANGUAGES), default="auto", help="[2.5] Synthesis language")
+    generate_parser.add_argument("--emotion-reference-audio", help="[2.5] Separate audio reference for emotion")
+    generate_parser.add_argument("--emo-text", nargs="?", const="", help="[2.5] Infer emotion from the supplied text or the synthesis text")
+    generate_parser.add_argument("--qwen-model", help="[2.5] Path to converted Qwen emotion weights")
+    generate_parser.add_argument("--duration-factor", type=float, default=1.0, help="[2.5] Scale the generated speech duration")
     generate_parser.set_defaults(func=generate_command)
 
     # Speaker command (save pre-computed conditioning)
