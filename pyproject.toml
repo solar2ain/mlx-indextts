@@ -29,7 +29,6 @@ dependencies = [
     "huggingface-hub>=0.20.0",
     "wetext>=0.1.2",
     "psutil>=7.2.2",
-    "bigvgan>=2.4.1",
 ]
 
 [project.optional-dependencies]
@@ -44,24 +43,22 @@ v2 = [
     "safetensors>=0.4.0",
     "omegaconf>=2.3.0",
     "librosa>=0.10.0",
+    "einops>=0.8.0",
 ]
 dev = [
     "pytest>=7.0.0",
     "pytest-cov>=4.0.0",
     "ruff>=0.1.0",
-    "torch>=2.0.0",
-    "torchaudio>=2.0.0",
-    "transformers>=4.40.0",
-    "safetensors>=0.4.0",
+    "mlx-indextts[v2]",
 ]
 
 [project.scripts]
 mlx-indextts = "mlx_indextts.cli:main"
 
 [project.urls]
-Homepage = "https://github.com/your-repo/mlx-indextts"
-Repository = "https://github.com/your-repo/mlx-indextts"
-Issues = "https://github.com/your-repo/mlx-indextts/issues"
+Homepage = "https://github.com/solar2ain/mlx-indextts"
+Repository = "https://github.com/solar2ain/mlx-indextts"
+Issues = "https://github.com/solar2ain/mlx-indextts/issues"
 
 [build-system]
 requires = ["hatchling"]

@@ -21,6 +21,7 @@ import numpy as np
 
 from mlx_indextts.config import IndexTTSConfig
 from mlx_indextts.convert import load_pytorch_weights, convert_gpt_weights, _quantize_weights
+from mlx_indextts.model_assets import resolve_model_asset
 
 
 def convert_gpt_v2_weights(weights: Dict[str, np.ndarray], config: IndexTTSConfig) -> Dict[str, mx.array]:
@@ -200,7 +201,7 @@ def convert_bigvgan_v2_weights(weights: Dict[str, np.ndarray]) -> Dict[str, mx.a
     return new_weights
 
 
-def export_vq2emb_weights(cfg) -> Dict[str, mx.array]:
+def export_vq2emb_weights(cfg, model_dir: Path | None = None) -> Dict[str, mx.array]:
     """Export vq2emb weights from Semantic Codec.
 
     vq2emb converts mel codes to embeddings using:
@@ -218,14 +219,13 @@ def export_vq2emb_weights(cfg) -> Dict[str, mx.array]:
     """
     import torch
     import safetensors.torch
-    from huggingface_hub import hf_hub_download
     from mlx_indextts.indextts.utils.maskgct_utils import build_semantic_codec
 
     # Build semantic codec
     semantic_codec = build_semantic_codec(cfg.semantic_codec)
 
     # Load weights from HuggingFace
-    ckpt_path = hf_hub_download("amphion/MaskGCT", filename="semantic_codec/model.safetensors")
+    ckpt_path = resolve_model_asset("amphion/MaskGCT", "semantic_codec/model.safetensors", model_dir)
     safetensors.torch.load_model(semantic_codec, ckpt_path)
     semantic_codec.eval()
 
@@ -270,7 +270,6 @@ def convert_model(
         quantize_bits: Quantization bits for GPT (4 or 8), None for fp32
     """
     import torch
-    from huggingface_hub import hf_hub_download
     from omegaconf import OmegaConf
 
     model_dir = Path(model_dir)
@@ -336,7 +335,7 @@ def convert_model(
     repo_id = "nvidia/bigvgan_v2_22khz_80band_256x"
 
     # Download and load weights
-    weights_path = hf_hub_download(repo_id, "bigvgan_generator.pt")
+    weights_path = resolve_model_asset(repo_id, "bigvgan_generator.pt", model_dir)
     checkpoint = torch.load(weights_path, map_location="cpu", weights_only=True)
     state_dict = checkpoint.get("generator", checkpoint)
 
@@ -352,7 +351,7 @@ def convert_model(
 
     # 4. Export vq2emb weights from Semantic Codec
     print("\n[4/5] Exporting vq2emb weights from Semantic Codec...")
-    vq2emb_weights = export_vq2emb_weights(cfg)
+    vq2emb_weights = export_vq2emb_weights(cfg, model_dir)
     vq2emb_output = output_dir / "vq2emb.safetensors"
     mx.save_safetensors(str(vq2emb_output), vq2emb_weights)
     print(f"  Saved {len(vq2emb_weights)} tensors to {vq2emb_output}")
