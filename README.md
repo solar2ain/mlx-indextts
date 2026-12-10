@@ -23,14 +23,17 @@ IndexTTS for Apple Silicon using MLX. Zero-shot text-to-speech with voice clonin
 curl -LsSf https://astral.sh/uv/install.sh | sh
 
 # Clone and install
-git clone https://github.com/user/mlx-indextts.git
+git clone https://github.com/solar2ain/mlx-indextts.git
 cd mlx-indextts
 
-# Basic install (generation only)
+# IndexTTS 1.5 inference
 uv sync
 
-# With model conversion support (requires torch)
+# IndexTTS 1.5 conversion
 uv sync --extra convert
+
+# IndexTTS 2.0 inference and conversion (including .npz speaker files)
+uv sync --extra v2
 ```
 
 ## Quick Start
@@ -48,6 +51,17 @@ uv run mlx-indextts convert \
     --model-dir /path/to/indexTTS-2 \
     -o models/mlx-indexTTS-2.0
 ```
+
+For offline 2.0 inference and conversion, use an already populated Hugging Face
+cache with `HF_HUB_OFFLINE=1`, or put auxiliary weights under `<model-dir>/hf_cache`
+or the directory named by `INDEXTTS_HF_CACHE`. Keep the repository and file layout:
+
+- `facebook/w2v-bert-2.0/` with its model, config, and feature extractor
+- `amphion/MaskGCT/semantic_codec/model.safetensors`
+- `funasr/campplus/campplus_cn_common.bin`
+- `nvidia/bigvgan_v2_22khz_80band_256x/bigvgan_generator.pt` for conversion
+
+An existing 2.0 speaker `.npz` skips the auxiliary reference-audio models.
 
 ### 2. Generate Speech (auto-detects version)
 
@@ -195,3 +209,5 @@ MIT License
 
 - [IndexTTS](https://github.com/index-tts/index-tts) - Original PyTorch implementation
 - [MLX](https://github.com/ml-explore/mlx) - Apple's ML framework
+
+Thanks to [Jup33Q](https://github.com/Jup33Q/mlx-indextts/commit/4f7e2fd) for the offline model-loading changes, [oc007us](https://github.com/oc007us/mlx-indextts/commit/0840c6a) for identifying the missing dependency, and [samni728](https://github.com/samni728/mlx-indextts2.5/commit/297e303) for the CAMPPlus loading fix.
