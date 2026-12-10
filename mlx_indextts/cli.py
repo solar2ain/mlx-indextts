@@ -4,6 +4,8 @@ import argparse
 import sys
 from pathlib import Path
 
+from mlx_indextts.generation_options import validate_speed
+
 
 def detect_pytorch_version(model_dir: Path) -> str:
     """Detect IndexTTS version from PyTorch model directory.
@@ -217,6 +219,13 @@ def speaker_command(args):
         print(f"Speaker saved to {args.output} ({elapsed:.2f}s)")
 
 
+def _parse_speed(value: str) -> float:
+    try:
+        return validate_speed(float(value))
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("speed must be a number between 0.5 and 2.0") from exc
+
+
 def main():
     """Main entry point for CLI."""
     parser = argparse.ArgumentParser(
@@ -398,7 +407,7 @@ def main():
     )
     generate_parser.add_argument(
         "--speed",
-        type=float,
+        type=_parse_speed,
         default=1.0,
         help="Playback speed 0.5-2.0 (default: 1.0). Time-stretch without pitch change.",
     )

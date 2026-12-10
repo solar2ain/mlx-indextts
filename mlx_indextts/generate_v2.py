@@ -30,6 +30,8 @@ import mlx.nn as nn
 from omegaconf import OmegaConf
 
 from mlx_indextts.generate import compress_silence, crossfade_segments, time_stretch_wsola
+from mlx_indextts.generation_options import validate_speed
+from mlx_indextts.model_assets import resolve_model_asset, resolve_w2v_bert
 
 
 # 8 emotion categories in IndexTTS 2.0
@@ -155,6 +157,13 @@ class IndexTTSv2:
             self.s2mel_weights_path = "models/s2mel_v2/s2mel.safetensors"
             self.bigvgan_weights_path = "models/bigvgan_v2/bigvgan_v2.safetensors"
 
+        missing_weights = [
+            path for path in (self.gpt_weights_path, self.s2mel_weights_path, self.bigvgan_weights_path)
+            if not Path(path).is_file()
+        ]
+        if missing_weights:
+            raise FileNotFoundError("Missing IndexTTS 2.0 weights: " + ", ".join(missing_weights))
+
         # Load config
         self.cfg = OmegaConf.load(self.config_path)
         self.stop_mel_token = self.cfg.gpt.stop_mel_token
@@ -242,58 +251,15 @@ class IndexTTSv2:
 
         print("Loading Semantic Codec...")
         self.semantic_codec = build_semantic_codec(self.cfg.semantic_codec)
-        try:
-            import safetensors.torch
-            from huggingface_hub import hf_hub_download
-            ckpt_path = hf_hub_download("amphion/MaskGCT", filename="semantic_codec/model.safetensors")
-            safetensors.torch.load_model(self.semantic_codec, ckpt_path)
-            print(f"  semantic_codec weights restored from: {ckpt_path}")
-        except Exception as e:
-            print(f"Warning: Failed to load semantic_codec weights: {e}")
+        import safetensors.torch
+
+        ckpt_path = resolve_model_asset(
+            "amphion/MaskGCT", "semantic_codec/model.safetensors", self.model_dir
+        )
+        safetensors.torch.load_model(self.semantic_codec, ckpt_path)
+        print(f"  semantic_codec weights restored from: {ckpt_path}")
         self.semantic_codec = self.semantic_codec.to(self.device)
         self.semantic_codec.eval()
-
-    def _init_pytorch_modules(self):
-        """Initialize PyTorch modules for .wav preprocessing.
-
-        Loads W2V-BERT, CAMPPlus, and emotion matrices.
-        Called lazily when processing .wav files (not needed for .npz).
-        """
-        from mlx_indextts.indextts.utils.maskgct_utils import build_semantic_model
-        from mlx_indextts.indextts.s2mel.modules.campplus.DTDNN import CAMPPlus as CAMPPlusModel
-        from transformers import AutoFeatureExtractor
-
-        # Find w2v stats file
-        w2v_stat_path = self.mlx_model_dir / self.cfg.w2v_stat
-        if not w2v_stat_path.exists():
-            w2v_stat_path = self.model_dir / self.cfg.w2v_stat
-        if not w2v_stat_path.exists():
-            raise FileNotFoundError(f"W2V stats file not found: {self.cfg.w2v_stat}")
-
-        # W2V-BERT (Semantic Model)
-        print("Loading W2V-BERT...")
-        self.semantic_model, self.semantic_mean, self.semantic_std = build_semantic_model(
-            path_=str(w2v_stat_path)
-        )
-        self.semantic_model = self.semantic_model.to(self.device)
-        self.semantic_mean = self.semantic_mean.to(self.device)
-        self.semantic_std = self.semantic_std.to(self.device)
-        self.extract_features = AutoFeatureExtractor.from_pretrained("facebook/w2v-bert-2.0")
-
-        # CAMPPlus
-        print("Loading CAMPPlus...")
-        try:
-            from huggingface_hub import hf_hub_download
-            campplus_path = hf_hub_download("funasr/campplus", filename="campplus_cn_common.bin")
-            self.campplus = CAMPPlusModel(feat_dim=80, embedding_size=192)
-            state_dict = torch.load(campplus_path, map_location=self.device)
-            self.campplus.load_state_dict(state_dict)
-            print(f"  CAMPPlus weights restored from: {campplus_path}")
-        except Exception as e:
-            print(f"Warning: Failed to load CAMPPlus weights: {e}")
-            self.campplus = CAMPPlusModel(feat_dim=80, embedding_size=192)
-        self.campplus = self.campplus.to(self.device)
-        self.campplus.eval()
 
     def _load_emotion_matrices(self):
         """Load emotion matrices for emotion control (small .pt files)."""
@@ -339,28 +305,25 @@ class IndexTTSv2:
         if not w2v_stat_path.exists():
             raise FileNotFoundError(f"W2V stats file not found: {self.cfg.w2v_stat}")
 
+        w2v_source = resolve_w2v_bert(self.model_dir)
+
         # W2V-BERT (Semantic Model)
         print("Loading W2V-BERT...")
         self.semantic_model, self.semantic_mean, self.semantic_std = build_semantic_model(
-            path_=str(w2v_stat_path)
+            path_=str(w2v_stat_path), source=w2v_source
         )
         self.semantic_model = self.semantic_model.to(self.device)
         self.semantic_mean = self.semantic_mean.to(self.device)
         self.semantic_std = self.semantic_std.to(self.device)
-        self.extract_features = AutoFeatureExtractor.from_pretrained("facebook/w2v-bert-2.0")
+        self.extract_features = AutoFeatureExtractor.from_pretrained(w2v_source)
 
         # CAMPPlus
         print("Loading CAMPPlus...")
-        try:
-            from huggingface_hub import hf_hub_download
-            campplus_path = hf_hub_download("funasr/campplus", filename="campplus_cn_common.bin")
-            self.campplus = CAMPPlusModel(feat_dim=80, embedding_size=192)
-            state_dict = torch.load(campplus_path, map_location=self.device)
-            self.campplus.load_state_dict(state_dict)
-            print(f"  CAMPPlus weights restored from: {campplus_path}")
-        except Exception as e:
-            print(f"Warning: Failed to load CAMPPlus weights: {e}")
-            self.campplus = CAMPPlusModel(feat_dim=80, embedding_size=192)
+        campplus_path = resolve_model_asset("funasr/campplus", "campplus_cn_common.bin", self.model_dir)
+        campplus = CAMPPlusModel(feat_dim=80, embedding_size=192)
+        campplus.load_state_dict(torch.load(campplus_path, map_location="cpu", weights_only=True))
+        print(f"  CAMPPlus weights restored from: {campplus_path}")
+        self.campplus = campplus
         self.campplus = self.campplus.to(self.device)
         self.campplus.eval()
 
@@ -395,11 +358,8 @@ class IndexTTSv2:
             print(f"  Model pre-quantized to {saved_quantize_bits}-bit")
             nn.quantize(self.gpt.gpt, bits=saved_quantize_bits, group_size=64)
 
-        if Path(self.gpt_weights_path).exists():
-            self.gpt.load_weights(self.gpt_weights_path)
-            print(f"GPT v2 (MLX) loaded from {self.gpt_weights_path}")
-        else:
-            print(f"Warning: GPT v2 weights not found at {self.gpt_weights_path}")
+        self.gpt.load_weights(self.gpt_weights_path)
+        print(f"GPT v2 (MLX) loaded from {self.gpt_weights_path}")
 
         # If runtime quantization requested (and model wasn't pre-quantized)
         if self.quantize_bits and not saved_quantize_bits:
@@ -409,22 +369,16 @@ class IndexTTSv2:
         # S2Mel (MLX) - we only use CFM part for inference
         print("Loading S2Mel (MLX)...")
         self.s2mel_mlx = S2Mel()
-        if Path(self.s2mel_weights_path).exists():
-            self.s2mel_mlx.load_weights(self.s2mel_weights_path)
-            print(f"S2Mel (MLX) loaded from {self.s2mel_weights_path}")
-        else:
-            print(f"Warning: S2Mel weights not found at {self.s2mel_weights_path}")
+        self.s2mel_mlx.load_weights(self.s2mel_weights_path)
+        print(f"S2Mel (MLX) loaded from {self.s2mel_weights_path}")
         self.s2mel_mlx.eval()  # Set to eval mode to disable dropout
 
         # BigVGAN v2 (MLX)
         print("Loading BigVGAN v2 (MLX)...")
         bigvgan_config = BigVGANV2Config()
         self.bigvgan_mlx = BigVGANV2(bigvgan_config)
-        if Path(self.bigvgan_weights_path).exists():
-            self.bigvgan_mlx.load_weights(self.bigvgan_weights_path)
-            print(f"BigVGAN v2 (MLX) loaded from {self.bigvgan_weights_path}")
-        else:
-            print(f"Warning: BigVGAN weights not found at {self.bigvgan_weights_path}")
+        self.bigvgan_mlx.load_weights(self.bigvgan_weights_path)
+        print(f"BigVGAN v2 (MLX) loaded from {self.bigvgan_weights_path}")
 
     def _init_tokenizer(self):
         """Initialize text tokenizer."""
@@ -774,6 +728,7 @@ class IndexTTSv2:
         Returns:
             Generated audio waveform as numpy array
         """
+        validate_speed(speed)
         # Set random seed if specified
         if seed is not None:
             mx.random.seed(seed)
