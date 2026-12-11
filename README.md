@@ -330,7 +330,7 @@ Mix emotions with `--emotion "happy:0.6,sad:0.4"`.
 same joined waveform to the output file. It buffers the first two chunks when
 available to reduce interruptions, then plays queued audio while later segments
 are generated. It streams PCM through `ffplay` on macOS when available,
-with `afplay` as a fallback. Linux uses `aplay`.
+with `afplay` as a fallback.
 Use `--max-text-tokens` to control segment length. Sentence endings take
 priority, with commas used as a fallback before a hard split. With
 `--interval-silence 0`, the player retains the overlap tail until the next
