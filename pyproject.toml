@@ -1,6 +1,6 @@
 [project]
 name = "mlx-indextts"
-version = "0.2.0rc1"
+version = "0.2.0"
 description = "IndexTTS 1.5, 2.0 and 2.5 for Apple Silicon using MLX"
 readme = "README.md"
 license = { text = "MIT" }
