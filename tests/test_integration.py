@@ -15,6 +15,10 @@ import numpy as np
 # Check if model is available
 MODEL_DIR = Path("models/mlx-indexTTS-1.5")
 REF_AUDIOS_DIR = Path("ref_audios")
+REFERENCE_AUDIO = next(
+    (path for name in ("ref_spk.wav", "voice_01.wav") if (path := REF_AUDIOS_DIR / name).is_file()),
+    None,
+)
 HAS_MODEL = MODEL_DIR.exists() and (MODEL_DIR / "gpt.safetensors").exists()
 
 
@@ -44,11 +48,10 @@ class TestIntegration:
 
     def test_conditioning(self, model):
         """Test conditioning from reference audio."""
-        ref_audio_path = REF_AUDIOS_DIR / "ref_spk.wav"
-        if not ref_audio_path.exists():
+        if REFERENCE_AUDIO is None:
             pytest.skip("Reference audio not available")
 
-        conditioning, ref_mel = model.get_conditioning(ref_audio_path)
+        conditioning, ref_mel = model.get_conditioning(REFERENCE_AUDIO)
 
         # Check shapes
         assert conditioning.ndim == 3
@@ -58,13 +61,12 @@ class TestIntegration:
 
     def test_generate_short(self, model):
         """Test generation with short text."""
-        ref_audio_path = REF_AUDIOS_DIR / "ref_spk.wav"
-        if not ref_audio_path.exists():
+        if REFERENCE_AUDIO is None:
             pytest.skip("Reference audio not available")
 
         audio = model.generate(
             text="你好",
-            ref_audio=ref_audio_path,
+            ref_audio=REFERENCE_AUDIO,
             max_mel_tokens=100,
             temperature=1.0,
         )

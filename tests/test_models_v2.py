@@ -275,7 +275,7 @@ class TestIntegrationV2:
     def test_load_model_v2(self, model):
         """Test that v2.0 model loads without errors."""
         assert model is not None
-        assert model.gpt_mlx is not None
+        assert model.gpt is not None
         assert model.s2mel_mlx is not None
         assert model.bigvgan_mlx is not None
 
@@ -292,5 +292,5 @@ class TestIntegrationV2:
     def test_emotion_matrix_loading(self, model):
         """Test that emotion matrices are loaded."""
         # Check emotion matrices exist (internal attributes)
-        assert hasattr(model, '_spk_matrix')
-        assert hasattr(model, '_emo_matrix')
+        assert model.spk_matrix is not None
+        assert model.emo_matrix is not None
