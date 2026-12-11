@@ -415,7 +415,7 @@ function updateLog(lines, play) {
       segmentProgress.value = match[1] ? segment - 1 : segment;
       segmentProgress.hidden = false;
       const progressText = match[1] ? message`正在合成第 ${match[1]} 段` : message`第 ${match[2]} 段已完成`;
-      const buffering = live && segmentProgress.value < Math.min(2, count);
+      const buffering = live && segmentProgress.value === 0;
       showStatus(buffering ? message`${progressText}，正在缓冲播放` : progressText);
       return;
     }

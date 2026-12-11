@@ -17,6 +17,7 @@ from mlx_indextts.tokenizer import TextTokenizer
 from mlx_indextts.normalize import TextNormalizer
 from mlx_indextts.models.gpt import UnifiedVoice
 from mlx_indextts.models.bigvgan import BigVGAN
+from mlx_indextts.model_version import require_model_files
 from mlx_indextts.performance import configure_mlx_runtime
 
 
@@ -224,6 +225,8 @@ class IndexTTS:
         from mlx_indextts.convert import load_mlx_model
 
         model_dir = Path(model_dir)
+        tokenizer_path = model_dir / "tokenizer.model"
+        require_model_files(tokenizer_path)
 
         if load_progress:
             load_progress("Reading GPT and BigVGAN weights")
@@ -258,7 +261,6 @@ class IndexTTS:
             load_progress("GPT and BigVGAN ready. Loading tokenizer")
 
         # Load tokenizer
-        tokenizer_path = model_dir / "tokenizer.model"
         normalizer = TextNormalizer()
         normalizer.load()
         tokenizer = TextTokenizer(tokenizer_path, normalizer)

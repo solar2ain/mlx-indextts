@@ -324,9 +324,9 @@ Mix emotions with `--emotion "happy:0.6,sad:0.4"`.
 ## Live playback and progress
 
 `generate --play` plays each completed segment in the background and saves the
-same joined waveform to the output file. It buffers the first two chunks when
-available to reduce interruptions, then plays queued audio while later segments
-are generated. It streams PCM through `ffplay` on macOS when available,
+same joined waveform to the output file. Playback starts as soon as the first
+segment is ready, while later segments are still generating. It streams PCM
+through `ffplay` on macOS when available,
 with `afplay` as a fallback.
 Use `--max-text-tokens` to control segment length. Sentence endings take
 priority, with commas used as a fallback before a hard split. With

@@ -27,6 +27,7 @@ from mlx_indextts.generate_v2 import (
     parse_emotion,
 )
 from mlx_indextts.model_manifest import load_manifest
+from mlx_indextts.model_version import V25_TOKENIZER, require_model_files
 from mlx_indextts.normalizer_v25 import IndexTTS25TextFrontend
 from mlx_indextts.performance import configure_mlx_runtime, configure_torch_threads
 from mlx_indextts.qwen_emotion import DEFAULT_QWEN_EMOTION_MODEL, get_qwen_emotion
@@ -137,6 +138,9 @@ class IndexTTSv25(IndexTTSv2):
         self.manifest = load_manifest(self.model_dir)
         if str(self.manifest["model_version"]) != "2.5":
             raise ValueError("IndexTTSv25 requires a converted 2.5 model manifest")
+        require_model_files(*(self.model_dir / name for name in (
+            "gpt.safetensors", "codec.safetensors", "s2mel.safetensors", "bigvgan.safetensors", V25_TOKENIZER,
+        )))
         self.model_revision = str(self.manifest["source_revision"])
         self.cfg = OmegaConf.load(self.config_path)
         self.stop_mel_token = int(self.cfg.gpt.stop_mel_token)

@@ -10,6 +10,8 @@ from mlx_indextts.model_version import V25_SOURCE_FILES, V25_TEXT_VOCAB_SIZE
 
 def test_generate_and_speaker_dispatch_to_v25(tmp_path, monkeypatch):
     (tmp_path / "model_manifest.json").write_text(json.dumps({"model_version": "2.5"}))
+    reference = tmp_path / "reference.wav"
+    reference.touch()
     calls = []
 
     class Engine:
@@ -23,7 +25,7 @@ def test_generate_and_speaker_dispatch_to_v25(tmp_path, monkeypatch):
             calls.append((reference, output))
 
     monkeypatch.setitem(sys.modules, "mlx_indextts.generate_v25", SimpleNamespace(IndexTTSv25=Engine))
-    common = ["-m", str(tmp_path), "-r", "reference.wav", "-o", "output.wav"]
+    common = ["-m", str(tmp_path), "-r", str(reference), "-o", "output.wav"]
     monkeypatch.setattr(sys, "argv", ["mlx-indextts", "generate", *common, "-t", "Hola", "--language", "es"])
     cli.main()
     assert calls[0]["model_dir"] == str(tmp_path)
@@ -32,7 +34,7 @@ def test_generate_and_speaker_dispatch_to_v25(tmp_path, monkeypatch):
 
     monkeypatch.setattr(sys, "argv", ["mlx-indextts", "speaker", *common])
     cli.main()
-    assert calls[-1] == ("reference.wav", "output.wav")
+    assert calls[-1] == (str(reference), "output.wav")
 
 
 def test_convert_dispatch_prefers_v25_codec(tmp_path, monkeypatch):

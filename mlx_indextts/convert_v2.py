@@ -22,6 +22,7 @@ import numpy as np
 from mlx_indextts.config import IndexTTSConfig
 from mlx_indextts.convert import load_pytorch_weights, convert_gpt_weights, _quantize_weights
 from mlx_indextts.model_assets import resolve_model_asset
+from mlx_indextts.model_version import require_model_files
 
 
 def convert_gpt_v2_weights(weights: Dict[str, np.ndarray], config: IndexTTSConfig) -> Dict[str, mx.array]:
@@ -201,7 +202,9 @@ def convert_bigvgan_v2_weights(weights: Dict[str, np.ndarray]) -> Dict[str, mx.a
     return new_weights
 
 
-def export_vq2emb_weights(cfg, model_dir: Path | None = None) -> Dict[str, mx.array]:
+def export_vq2emb_weights(
+    cfg, model_dir: Path | None = None, *, weights_path: str | None = None,
+) -> Dict[str, mx.array]:
     """Export vq2emb weights from Semantic Codec.
 
     vq2emb converts mel codes to embeddings using:
@@ -225,7 +228,7 @@ def export_vq2emb_weights(cfg, model_dir: Path | None = None) -> Dict[str, mx.ar
     semantic_codec = build_semantic_codec(cfg.semantic_codec)
 
     # Load weights from HuggingFace
-    ckpt_path = resolve_model_asset("amphion/MaskGCT", "semantic_codec/model.safetensors", model_dir)
+    ckpt_path = weights_path or resolve_model_asset("amphion/MaskGCT", "semantic_codec/model.safetensors", model_dir)
     safetensors.torch.load_model(semantic_codec, ckpt_path)
     semantic_codec.eval()
 
@@ -274,14 +277,17 @@ def convert_model(
 
     model_dir = Path(model_dir)
     output_dir = Path(output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
-
-    # Load config
-    if config_path is None:
-        config_path = model_dir / "config.yaml"
-
+    config_path = Path(config_path) if config_path is not None else model_dir / "config.yaml"
+    require_model_files(config_path)
     cfg = OmegaConf.load(str(config_path))
+    gpt_path = model_dir / "gpt.pth"
+    s2mel_path = model_dir / cfg.s2mel_checkpoint
+    bpe_path = model_dir / cfg.dataset.bpe_model
+    require_model_files(gpt_path, s2mel_path, bpe_path)
     config = IndexTTSConfig.from_omegaconf(cfg)
+    weights_path = resolve_model_asset("nvidia/bigvgan_v2_22khz_80band_256x", "bigvgan_generator.pt", model_dir)
+    codec_path = resolve_model_asset("amphion/MaskGCT", "semantic_codec/model.safetensors", model_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
 
     print(f"Converting IndexTTS 2.0 model from {model_dir}")
     print(f"Output directory: {output_dir}")
@@ -290,52 +296,30 @@ def convert_model(
     else:
         print("Quantization: None (fp32)")
 
-    # 1. Convert GPT v2 weights
-    gpt_path = model_dir / "gpt.pth"
-    if gpt_path.exists():
-        print(f"\n[1/3] Converting GPT v2 weights from {gpt_path}...")
-        gpt_numpy = load_pytorch_weights(gpt_path)
-        gpt_weights = convert_gpt_v2_weights(gpt_numpy, config)
+    print(f"\n[1/5] Converting GPT v2 weights from {gpt_path}...")
+    gpt_numpy = load_pytorch_weights(gpt_path)
+    gpt_weights = convert_gpt_v2_weights(gpt_numpy, config)
+    if quantize_bits:
+        print(f"  Quantizing GPT to {quantize_bits}-bit...")
+        gpt_weights = _quantize_weights(gpt_weights, config, quantize_bits)
+    gpt_output = output_dir / "gpt.safetensors"
+    mx.save_safetensors(str(gpt_output), gpt_weights)
+    print(f"  Saved {len(gpt_weights)} tensors to {gpt_output}")
 
-        # Apply quantization if requested
-        if quantize_bits:
-            print(f"  Quantizing GPT to {quantize_bits}-bit...")
-            gpt_weights = _quantize_weights(gpt_weights, config, quantize_bits)
+    print(f"\n[2/5] Converting S2Mel weights from {s2mel_path}...")
+    state = torch.load(str(s2mel_path), map_location="cpu")
+    s2mel_numpy = {
+        f"{module_name}.{key}": value.numpy()
+        for module_name, module_params in state["net"].items()
+        for key, value in module_params.items()
+        if isinstance(value, torch.Tensor)
+    }
+    s2mel_weights = convert_s2mel_weights(s2mel_numpy)
+    s2mel_output = output_dir / "s2mel.safetensors"
+    mx.save_safetensors(str(s2mel_output), s2mel_weights)
+    print(f"  Saved {len(s2mel_weights)} tensors to {s2mel_output}")
 
-        gpt_output = output_dir / "gpt.safetensors"
-        mx.save_safetensors(str(gpt_output), gpt_weights)
-        print(f"  Saved {len(gpt_weights)} tensors to {gpt_output}")
-    else:
-        print(f"Warning: GPT checkpoint not found at {gpt_path}")
-
-    # 2. Convert S2Mel weights
-    s2mel_path = model_dir / cfg.s2mel_checkpoint
-    if s2mel_path.exists():
-        print(f"\n[2/3] Converting S2Mel weights from {s2mel_path}...")
-        state = torch.load(str(s2mel_path), map_location="cpu")
-        s2mel_params = state["net"]
-
-        # Flatten nested structure
-        s2mel_numpy = {}
-        for module_name, module_params in s2mel_params.items():
-            for key, value in module_params.items():
-                full_key = f"{module_name}.{key}"
-                if isinstance(value, torch.Tensor):
-                    s2mel_numpy[full_key] = value.numpy()
-
-        s2mel_weights = convert_s2mel_weights(s2mel_numpy)
-        s2mel_output = output_dir / "s2mel.safetensors"
-        mx.save_safetensors(str(s2mel_output), s2mel_weights)
-        print(f"  Saved {len(s2mel_weights)} tensors to {s2mel_output}")
-    else:
-        print(f"Warning: S2Mel checkpoint not found at {s2mel_path}")
-
-    # 3. Convert BigVGAN v2 weights (from HuggingFace)
-    print("\n[3/3] Converting BigVGAN v2 from HuggingFace...")
-    repo_id = "nvidia/bigvgan_v2_22khz_80band_256x"
-
-    # Download and load weights
-    weights_path = resolve_model_asset(repo_id, "bigvgan_generator.pt", model_dir)
+    print("\n[3/5] Converting BigVGAN v2 weights...")
     checkpoint = torch.load(weights_path, map_location="cpu", weights_only=True)
     state_dict = checkpoint.get("generator", checkpoint)
 
@@ -351,22 +335,16 @@ def convert_model(
 
     # 4. Export vq2emb weights from Semantic Codec
     print("\n[4/5] Exporting vq2emb weights from Semantic Codec...")
-    vq2emb_weights = export_vq2emb_weights(cfg, model_dir)
+    vq2emb_weights = export_vq2emb_weights(cfg, weights_path=codec_path)
     vq2emb_output = output_dir / "vq2emb.safetensors"
     mx.save_safetensors(str(vq2emb_output), vq2emb_weights)
     print(f"  Saved {len(vq2emb_weights)} tensors to {vq2emb_output}")
 
-    # 5. Copy BPE model
-    bpe_path = model_dir / cfg.dataset.bpe_model
-    if bpe_path.exists():
-        shutil.copy(bpe_path, output_dir / "tokenizer.model")
-        print(f"\nCopied BPE model to {output_dir / 'tokenizer.model'}")
-
-    # 6. Copy config.yaml (needed for OmegaConf loading)
-    config_yaml_src = config_path if config_path else model_dir / "config.yaml"
-    if Path(config_yaml_src).exists():
-        shutil.copy(config_yaml_src, output_dir / "config.yaml")
-        print(f"Copied config.yaml to {output_dir / 'config.yaml'}")
+    print("\n[5/5] Copying tokenizer and configuration...")
+    shutil.copy(bpe_path, output_dir / "tokenizer.model")
+    print(f"Copied BPE model to {output_dir / 'tokenizer.model'}")
+    shutil.copy(config_path, output_dir / "config.yaml")
+    print(f"Copied config.yaml to {output_dir / 'config.yaml'}")
 
     # 7. Save config as JSON (for reference)
     config_output = output_dir / "config.json"

@@ -53,21 +53,13 @@ class SegmentPlayer:
             self.queue.put(waveform)
 
     def _batches(self) -> Iterator[np.ndarray]:
-        """Start with two ready chunks, then coalesce any audio already queued."""
-        first_batch = True
+        """Start with the first available chunk and coalesce already queued audio."""
         finished = False
         while not finished and not self.stopped.is_set():
             waveform = self.queue.get()
             if waveform is None:
                 break
             chunks = [waveform]
-            if first_batch:
-                first_batch = False
-                waveform = self.queue.get()
-                if waveform is None:
-                    finished = True
-                else:
-                    chunks.append(waveform)
             while not finished:
                 try:
                     waveform = self.queue.get_nowait()
