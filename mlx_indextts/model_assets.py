@@ -33,7 +33,12 @@ def resolve_model_asset(
     try:
         return hf_hub_download(repo_id, filename=filename, revision=revision, local_files_only=True)
     except FileNotFoundError:
-        return hf_hub_download(repo_id, filename=filename, revision=revision)
+        try:
+            return hf_hub_download(repo_id, filename=filename, revision=revision)
+        except FileNotFoundError as exc:
+            raise FileNotFoundError(
+                f"Missing model asset {repo_id}/{filename}; provide it in INDEXTTS_HF_CACHE or allow Hugging Face downloads."
+            ) from exc
 
 
 def resolve_w2v_bert(model_dir: Path) -> str:

@@ -62,8 +62,10 @@ def test_play_consumes_chunks_during_generation(tmp_path, monkeypatch, capsys):
     monkeypatch.setitem(sys.modules, "mlx_indextts.generate_v25", SimpleNamespace(IndexTTSv25=Engine))
     monkeypatch.setattr(playback, "SegmentPlayer", Player)
     monkeypatch.setattr("mlx.core.clear_cache", lambda: events.append("clear cache"))
+    reference = tmp_path / "voice.wav"
+    reference.touch()
     monkeypatch.setattr(sys, "argv", [
-        "mlx-indextts", "generate", "-m", str(tmp_path), "-r", "voice.wav", "-t", "Hi", "--play",
+        "mlx-indextts", "generate", "-m", str(tmp_path), "-r", str(reference), "-t", "Hi", "--play",
     ])
     cli.main()
     assert events == ["play", "chunk", "synthesize next segment", "clear cache", "finish"]
@@ -84,8 +86,10 @@ def test_quiet_suppresses_phase_and_model_messages(tmp_path, monkeypatch, capsys
             print("backend debug")
 
     monkeypatch.setitem(sys.modules, "mlx_indextts.generate_v25", SimpleNamespace(IndexTTSv25=Engine))
+    reference = tmp_path / "voice.wav"
+    reference.touch()
     monkeypatch.setattr(sys, "argv", [
-        "mlx-indextts", "generate", "-m", str(tmp_path), "-r", "voice.wav", "-t", "Hi", "--quiet",
+        "mlx-indextts", "generate", "-m", str(tmp_path), "-r", str(reference), "-t", "Hi", "--quiet",
     ])
     cli.main()
     assert capsys.readouterr().out == ""
@@ -131,8 +135,10 @@ def test_v15_saves_the_same_pcm_it_submits(tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "detect_mlx_version", lambda model: "1.5")
     monkeypatch.setattr("mlx_indextts.generate.IndexTTS", Engine)
     monkeypatch.setattr(playback, "SegmentPlayer", Player)
+    reference = tmp_path / "voice.wav"
+    reference.touch()
     monkeypatch.setattr(sys, "argv", [
-        "mlx-indextts", "generate", "-m", str(tmp_path), "-r", "voice.wav", "-t", "Hi",
+        "mlx-indextts", "generate", "-m", str(tmp_path), "-r", str(reference), "-t", "Hi",
         "-o", str(output), "--play",
     ])
     cli.main()
@@ -154,7 +160,7 @@ def test_player_buffers_and_coalesces_ready_chunks(chunks, lengths):
     np.testing.assert_array_equal(np.concatenate(batches), chunks)
 
 
-def test_player_waits_for_second_chunk_before_starting():
+def test_player_starts_before_second_chunk_arrives():
     from threading import Event, Thread
 
     player = playback.SegmentPlayer(1000)
@@ -170,10 +176,8 @@ def test_player_waits_for_second_chunk_before_starting():
     worker = Thread(target=consume, daemon=True)
     worker.start()
     try:
-        assert not started.wait(0.03)
-        player.queue.put(np.array([2], dtype=np.int16))
         assert started.wait(1)
-        np.testing.assert_array_equal(played[0], [1, 2])
+        np.testing.assert_array_equal(played[0], [1])
     finally:
         player.queue.put(None)
         worker.join(1)
@@ -187,7 +191,7 @@ def test_stream_player_delivers_later_chunks_to_the_same_process(tmp_path):
     waveform = np.array([-.99, -.2, 0, .1, .4, .99], dtype=np.float32)
     script = (
         "from pathlib import Path; import sys; "
-        "first = sys.stdin.buffer.read(8); "
+        "first = sys.stdin.buffer.read(4); "
         "Path(sys.argv[1]).touch(); "
         "Path(sys.argv[2]).write_bytes(first + sys.stdin.buffer.read())"
     )
@@ -196,11 +200,11 @@ def test_stream_player_delivers_later_chunks_to_the_same_process(tmp_path):
     player.pipe_args = ["-c", script, str(started), str(recorded)]
     with player:
         player.submit(waveform[:2])
-        player.submit(waveform[2:4])
         deadline = time.monotonic() + 3
         while not started.exists() and time.monotonic() < deadline:
             time.sleep(.01)
         assert started.exists()
+        player.submit(waveform[2:4])
         player.submit(waveform[4:])
     assert player.error is None
     wav = tmp_path / "saved.wav"

@@ -18,6 +18,8 @@ import yaml
 V25_TOKENIZER = "multilingual_zh_ja_yue_char_del.tiktoken"
 V25_LANGUAGES = ("zh", "en", "ja", "es", "ar")
 V25_TEXT_VOCAB_SIZE = 60509
+V20_SOURCE_MARKERS = ("s2mel.pth", "wav2vec2bert_stats.pt", "feat1.pt", "feat2.pt")
+V20_CONVERTED_MARKERS = ("s2mel.safetensors", "vq2emb.safetensors")
 
 V25_SOURCE_FILES = frozenset(
     {
@@ -60,6 +62,12 @@ V25_CONVERTED_FILES = frozenset(
 
 class ModelFormatError(ValueError):
     """Raised when a model directory is incomplete or internally inconsistent."""
+
+
+def require_model_files(*paths: Path) -> None:
+    missing = [str(path) for path in paths if not path.is_file()]
+    if missing:
+        raise FileNotFoundError("Missing required model files: " + ", ".join(missing))
 
 
 def _missing_files(model_dir: Path, required: frozenset[str]) -> list[str]:
@@ -146,7 +154,7 @@ def detect_source_version(model_dir: str | Path) -> str:
         normalize_v25_config(_load_yaml_config(root))
         return "2.5"
 
-    if (root / "s2mel.pth").exists():
+    if any((root / name).exists() for name in V20_SOURCE_MARKERS):
         missing = _missing_files(root, V20_SOURCE_FILES)
         if missing:
             raise ModelFormatError(
@@ -185,7 +193,7 @@ def detect_converted_version(model_dir: str | Path) -> str:
                 f"missing: {', '.join(missing)}"
             )
         return "2.5"
-    if (root / "s2mel.safetensors").is_file():
+    if any((root / name).is_file() for name in V20_CONVERTED_MARKERS):
         return "2.0"
     if (root / "gpt.safetensors").is_file():
         return "1.5"

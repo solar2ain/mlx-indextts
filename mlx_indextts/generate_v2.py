@@ -33,6 +33,7 @@ from mlx_indextts.audio import LiveAudio, time_stretch_wsola
 from mlx_indextts.generate import compress_silence, crossfade_segments
 from mlx_indextts.generation_options import validate_speed, validate_token_limits
 from mlx_indextts.model_assets import resolve_model_asset, resolve_w2v_bert
+from mlx_indextts.model_version import V20_CONVERTED_MARKERS
 from mlx_indextts.performance import configure_mlx_runtime
 
 
@@ -148,7 +149,7 @@ class IndexTTSv2:
 
         # Determine weight paths based on directory structure
         # Support both old structure (separate dirs) and new unified structure
-        if (self.mlx_model_dir / "gpt.safetensors").exists():
+        if any((self.mlx_model_dir / name).exists() for name in ("gpt.safetensors", *V20_CONVERTED_MARKERS)):
             # New unified structure
             self.gpt_weights_path = str(self.mlx_model_dir / "gpt.safetensors")
             self.s2mel_weights_path = str(self.mlx_model_dir / "s2mel.safetensors")

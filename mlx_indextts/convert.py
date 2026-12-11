@@ -1,6 +1,7 @@
 """Model conversion from PyTorch to MLX."""
 
 import json
+import shutil
 from pathlib import Path
 from typing import Dict, Optional, Union
 
@@ -8,6 +9,7 @@ import mlx.core as mx
 import numpy as np
 
 from mlx_indextts.config import IndexTTSConfig
+from mlx_indextts.model_version import require_model_files
 
 
 def load_pytorch_weights(checkpoint_path: Union[str, Path]) -> Dict[str, np.ndarray]:
@@ -307,12 +309,14 @@ def convert_model(
     """
     model_dir = Path(model_dir)
     output_dir = Path(output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
-
-    # Load config
-    if config_path is None:
-        config_path = model_dir / "config.yaml"
+    config_path = Path(config_path) if config_path is not None else model_dir / "config.yaml"
+    require_model_files(config_path)
     config = IndexTTSConfig.from_yaml(str(config_path))
+    gpt_path = model_dir / config.gpt_checkpoint
+    bigvgan_path = model_dir / config.bigvgan_checkpoint
+    bpe_path = model_dir / config.bpe_model
+    require_model_files(gpt_path, bigvgan_path, bpe_path)
+    output_dir.mkdir(parents=True, exist_ok=True)
 
     print(f"Converting IndexTTS model from {model_dir}")
     print(f"Version: {config.version or '1.0'}")
@@ -321,45 +325,25 @@ def convert_model(
     else:
         print("Quantization: None (fp32)")
 
-    # Convert GPT weights
-    gpt_path = model_dir / config.gpt_checkpoint
-    if gpt_path.exists():
-        print(f"Converting GPT weights from {gpt_path}")
-        gpt_numpy = load_pytorch_weights(gpt_path)
-        gpt_weights = convert_gpt_weights(gpt_numpy, config)
+    print(f"Converting GPT weights from {gpt_path}")
+    gpt_numpy = load_pytorch_weights(gpt_path)
+    gpt_weights = convert_gpt_weights(gpt_numpy, config)
+    if quantize_bits:
+        print(f"Quantizing GPT to {quantize_bits}-bit...")
+        gpt_weights = _quantize_weights(gpt_weights, config, quantize_bits)
+    gpt_output = output_dir / "gpt.safetensors"
+    mx.save_safetensors(str(gpt_output), gpt_weights)
+    print(f"Saved GPT weights to {gpt_output}")
 
-        # Apply quantization if requested
-        if quantize_bits:
-            print(f"Quantizing GPT to {quantize_bits}-bit...")
-            gpt_weights = _quantize_weights(gpt_weights, config, quantize_bits)
+    print(f"Converting BigVGAN weights from {bigvgan_path}")
+    bigvgan_numpy = load_pytorch_weights(bigvgan_path)
+    bigvgan_weights = convert_bigvgan_weights(bigvgan_numpy, config)
+    bigvgan_output = output_dir / "bigvgan.safetensors"
+    mx.save_safetensors(str(bigvgan_output), bigvgan_weights)
+    print(f"Saved BigVGAN weights to {bigvgan_output}")
 
-        # Save GPT weights
-        gpt_output = output_dir / "gpt.safetensors"
-        mx.save_safetensors(str(gpt_output), gpt_weights)
-        print(f"Saved GPT weights to {gpt_output}")
-    else:
-        print(f"Warning: GPT checkpoint not found at {gpt_path}")
-
-    # Convert BigVGAN weights
-    bigvgan_path = model_dir / config.bigvgan_checkpoint
-    if bigvgan_path.exists():
-        print(f"Converting BigVGAN weights from {bigvgan_path}")
-        bigvgan_numpy = load_pytorch_weights(bigvgan_path)
-        bigvgan_weights = convert_bigvgan_weights(bigvgan_numpy, config)
-
-        # Save BigVGAN weights
-        bigvgan_output = output_dir / "bigvgan.safetensors"
-        mx.save_safetensors(str(bigvgan_output), bigvgan_weights)
-        print(f"Saved BigVGAN weights to {bigvgan_output}")
-    else:
-        print(f"Warning: BigVGAN checkpoint not found at {bigvgan_path}")
-
-    # Copy BPE model
-    bpe_path = model_dir / config.bpe_model
-    if bpe_path.exists():
-        import shutil
-        shutil.copy(bpe_path, output_dir / "tokenizer.model")
-        print(f"Copied BPE model to {output_dir / 'tokenizer.model'}")
+    shutil.copy(bpe_path, output_dir / "tokenizer.model")
+    print(f"Copied BPE model to {output_dir / 'tokenizer.model'}")
 
     # Save config as JSON (include quantization info)
     config_output = output_dir / "config.json"
@@ -388,6 +372,7 @@ def load_mlx_model(
 
     # Load config
     config_path = model_dir / "config.json"
+    require_model_files(config_path, model_dir / "gpt.safetensors", model_dir / "bigvgan.safetensors")
     with open(config_path, "r") as f:
         config_dict = json.load(f)
 

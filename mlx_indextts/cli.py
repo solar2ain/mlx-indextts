@@ -9,7 +9,11 @@ import time
 from pathlib import Path
 
 from mlx_indextts.generation_options import PADDING_MODES, validate_speed
+from mlx_indextts.model_manifest import ManifestError
 from mlx_indextts.model_version import (
+    ModelFormatError,
+    V20_CONVERTED_MARKERS,
+    V20_SOURCE_MARKERS,
     V25_LANGUAGES,
     V25_TOKENIZER,
     detect_converted_version,
@@ -25,7 +29,9 @@ def detect_pytorch_version(model_dir: Path) -> str:
     """
     if (model_dir / "codec.pth").exists() or (model_dir / V25_TOKENIZER).exists():
         return detect_source_version(model_dir)
-    if (model_dir / "s2mel.pth").exists():
+    if not model_dir.is_dir():
+        raise FileNotFoundError(f"Source model directory not found: {model_dir}")
+    if any((model_dir / name).exists() for name in V20_SOURCE_MARKERS):
         return "2.0"
     return "1.5"
 
@@ -40,7 +46,9 @@ def detect_mlx_version(model_dir: Path) -> str:
         for name in ("model_manifest.json", "codec.safetensors", V25_TOKENIZER)
     ):
         return detect_converted_version(model_dir)
-    if (model_dir / "s2mel.safetensors").exists():
+    if not model_dir.is_dir():
+        raise FileNotFoundError(f"Converted model directory not found: {model_dir}")
+    if any((model_dir / name).exists() for name in V20_CONVERTED_MARKERS):
         return "2.0"
     return "1.5"
 
@@ -230,7 +238,7 @@ def _generate(args, progress, load_model):
 
         player_context = SegmentPlayer(sample_rate)
         if progress and player_context.command:
-            progress(f"Live playback enabled ({Path(player_context.command).name}); buffering the first two audio chunks")
+            progress(f"Live playback enabled ({Path(player_context.command).name}); waiting for the first audio chunk")
 
     with player_context as player:
         options = {
@@ -571,10 +579,18 @@ def main(argv=None, *, load_model=None):
         parser.print_help()
         sys.exit(1)
 
-    # Execute command
-    if load_model is not None and args.command in {"generate", "speaker"}:
-        return args.func(args, load_model)
-    return args.func(args)
+    try:
+        if args.command in {"generate", "speaker"}:
+            if not Path(args.ref_audio).is_file():
+                raise FileNotFoundError(f"Reference audio or speaker cache not found: {args.ref_audio}")
+            emotion_reference = getattr(args, "emotion_reference_audio", None)
+            if emotion_reference and not Path(emotion_reference).is_file():
+                raise FileNotFoundError(f"Emotion reference audio not found: {emotion_reference}")
+            if load_model is not None:
+                return args.func(args, load_model)
+        return args.func(args)
+    except (FileNotFoundError, ModelFormatError, ManifestError) as exc:
+        parser.exit(1, f"Error: {exc}\n")
 
 
 if __name__ == "__main__":
