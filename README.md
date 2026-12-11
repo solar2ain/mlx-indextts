@@ -30,22 +30,23 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 git clone https://github.com/solar2ain/mlx-indextts.git
 cd mlx-indextts
 
-# Default: install dependencies for 2.5, 2.0, and 1.5
+# Install the default IndexTTS 2.5 dependency set
 uv sync
 ```
 
-For a smaller environment, skip the default inference group. Pass
-`--no-default-groups` to `uv run` as well when using one of these environments.
+The default `inference` group enables the `v25` extra and also supports 2.0 and
+1.5. For a smaller environment, use one of the commands below and pass the same
+dependency options to `uv run`.
 
 ```bash
-# IndexTTS 1.5 inference
-uv sync --no-default-groups
+# IndexTTS 2.0 inference and conversion (including .npz speaker files)
+uv sync --no-default-groups --extra v2
 
 # IndexTTS 1.5 conversion
 uv sync --no-default-groups --extra convert
 
-# IndexTTS 2.0 inference and conversion (including .npz speaker files)
-uv sync --no-default-groups --extra v2
+# IndexTTS 1.5 inference
+uv sync --no-default-groups
 ```
 
 The CLI selects a checkpoint via `-m`. In the WebUI, select the model from the dropdown.
@@ -59,18 +60,18 @@ model directory and regenerate any speaker caches for the new model.
 
 ```bash
 # Download and convert IndexTTS 2.5 to 8-bit MLX weights
-uv run --extra v25 hf download IndexTeam/IndexTTS-2.5 --revision d0aa86e75bb6f3437f3831e95056fa72842d89ef --local-dir models/IndexTTS-2.5-source
-uv run --extra v25 mlx-indextts convert --model-dir models/IndexTTS-2.5-source -o models/mlx-IndexTTS-2.5-8bit --quantize 8 --dtype float16
-
-# Convert IndexTTS 1.5
-uv run mlx-indextts convert \
-    --model-dir /path/to/indexTTS-1.5 \
-    -o models/mlx-indexTTS-1.5
+uv run hf download IndexTeam/IndexTTS-2.5 --revision d0aa86e75bb6f3437f3831e95056fa72842d89ef --local-dir models/IndexTTS-2.5-source
+uv run mlx-indextts convert --model-dir models/IndexTTS-2.5-source -o models/mlx-IndexTTS-2.5-8bit --quantize 8 --dtype float16
 
 # Convert IndexTTS 2.0
 uv run mlx-indextts convert \
     --model-dir /path/to/indexTTS-2 \
     -o models/mlx-indexTTS-2.0
+
+# Convert IndexTTS 1.5
+uv run mlx-indextts convert \
+    --model-dir /path/to/indexTTS-1.5 \
+    -o models/mlx-indexTTS-1.5
 ```
 
 For offline 2.0 inference and conversion, use an already populated Hugging Face
@@ -91,33 +92,33 @@ to the path of your own reference recording.
 
 ```bash
 # v2.5
-uv run --extra v25 mlx-indextts generate \
+uv run mlx-indextts generate \
     -m models/mlx-IndexTTS-2.5-8bit -r "mlx_indextts/webui_static/samples/voice_01.wav" \
     --language en --emotion calm --emo-alpha 0.65 --cfg-rate 0.65 --duration-factor 1.12 --seed 42 \
     --max-text-tokens 55 -t "The rain stopped, and it grew quiet outside. We walked slowly along the river. A breeze moved through the leaves." \
-    -o output.wav
-
-# v1.5
-uv run mlx-indextts generate \
-    -m models/mlx-indexTTS-1.5 \
-    -r "mlx_indextts/webui_static/samples/voice_01.wav" \
-    -t "Hello. This is a speech synthesis test." \
-    -o output.wav
+    -o output-v25.wav
 
 # v2.0
 uv run mlx-indextts generate \
     -m models/mlx-indexTTS-2.0 \
     -r "mlx_indextts/webui_static/samples/voice_01.wav" \
     -t "Hello. This is a speech synthesis test." \
-    -o output.wav
+    -o output-v20.wav
 
 # v2.0 with calm delivery
 uv run mlx-indextts generate \
     -m models/mlx-indexTTS-2.0 \
     -r "mlx_indextts/webui_static/samples/voice_01.wav" \
     -t "When the wind stopped, the river grew quiet." \
-    -o output.wav \
+    -o output-v20-calm.wav \
     --emotion calm --emo-alpha 0.65
+
+# v1.5
+uv run mlx-indextts generate \
+    -m models/mlx-indexTTS-1.5 \
+    -r "mlx_indextts/webui_static/samples/voice_01.wav" \
+    -t "Hello. This is a speech synthesis test." \
+    -o output-v15.wav
 ```
 
 Use `--language auto` (the default) or select `zh`, `en`, `ja`, `es`, or
@@ -139,24 +140,17 @@ The upstream weights are distributed under their own model license. See the
 Pre-compute speaker conditioning to skip audio preprocessing on subsequent generations.
 
 ```bash
-# v1.5
-uv run mlx-indextts speaker \
-    -m models/mlx-indexTTS-1.5 \
-    -r "mlx_indextts/webui_static/samples/voice_01.wav" \
-    -o speaker_v15.npz
+# v2.5
+uv run mlx-indextts speaker -m models/mlx-IndexTTS-2.5-8bit -r mlx_indextts/webui_static/samples/voice_01.wav -o speaker-v25.npz
+uv run mlx-indextts generate -m models/mlx-IndexTTS-2.5-8bit -r speaker-v25.npz -t "Hello, world!" --language en --seed 42 -o output-npz-v25.wav
 
 # v2.0
-uv run mlx-indextts speaker \
-    -m models/mlx-indexTTS-2.0 \
-    -r "mlx_indextts/webui_static/samples/voice_01.wav" \
-    -o speaker_v20.npz
+uv run mlx-indextts speaker -m models/mlx-indexTTS-2.0 -r mlx_indextts/webui_static/samples/voice_01.wav -o speaker-v20.npz
+uv run mlx-indextts generate -m models/mlx-indexTTS-2.0 -r speaker-v20.npz -t "Hello, world!" --seed 42 -o output-npz-v20.wav
 
-# Use pre-computed speaker (much faster loading)
-uv run mlx-indextts generate \
-    -m models/mlx-indexTTS-2.0 \
-    -r speaker_v20.npz \
-    -t "Hello, world!" \
-    -o output.wav
+# v1.5
+uv run mlx-indextts speaker -m models/mlx-indexTTS-1.5 -r mlx_indextts/webui_static/samples/voice_01.wav -o speaker-v15.npz
+uv run mlx-indextts generate -m models/mlx-indexTTS-1.5 -r speaker-v15.npz -t "Hello, world!" --seed 42 -o output-npz-v15.wav
 ```
 
 Each model version needs its own speaker cache. IndexTTS 2.5 also checks that the cache matches the model revision.
@@ -166,10 +160,12 @@ Each model version needs its own speaker cache. IndexTTS 2.5 also checks that th
 Run from the repository root with your project's inference environment installed.
 
 ```bash
-.venv/bin/python -m mlx_indextts.cli webui --resident
+uv run mlx-indextts webui --resident
 ```
 
-Open [the local speech studio](http://127.0.0.1:7860). You can also turn on
+Select 2.5, 2.0, or 1.5 in the model dropdown. [Open the local speech studio](http://127.0.0.1:7860).
+
+You can turn on
 **Keep model loaded** in the browser. The first task loads the model into a worker and
 subsequent tasks reuse it when the model, quantization, and load options match.
 The **Unload model** button releases that worker and its memory. With resident mode
@@ -221,45 +217,37 @@ tensors, and reference preprocessing also contribute to process memory.
 During a WebUI job, **Stop generation** stops both the worker and live playback.
 
 ```bash
-# Segment playback using the two bundled references
-.venv/bin/python -m mlx_indextts.cli generate -m models/mlx-IndexTTS-2.5-8bit -r "mlx_indextts/webui_static/samples/voice_02.wav" -t "It rained early this morning. The stone path is still wet. We walk slowly along the river. Birds call in the distance." --language en --seed 42 --emotion calm --duration-factor 1.12 --max-text-tokens 40 --interval-silence 250 --play -o output-voice02.wav
-.venv/bin/python -m mlx_indextts.cli generate -m models/mlx-IndexTTS-2.5-8bit -r mlx_indextts/webui_static/samples/voice_01.wav -t "It rained early this morning. The stone path is still wet. We walk slowly along the river. Birds call in the distance." --language en --seed 42 --emotion calm --duration-factor 1.12 --max-text-tokens 40 --interval-silence 250 --play -o output-voice01.wav
+# v2.5 with two different bundled references
+uv run mlx-indextts generate -m models/mlx-IndexTTS-2.5-8bit -r "mlx_indextts/webui_static/samples/voice_02.wav" -t "It rained early this morning. The stone path is still wet. We walk slowly along the river. Birds call in the distance." --language en --seed 42 --emotion calm --duration-factor 1.12 --max-text-tokens 40 --interval-silence 250 --play -o output-voice02.wav
+uv run mlx-indextts generate -m models/mlx-IndexTTS-2.5-8bit -r mlx_indextts/webui_static/samples/voice_01.wav -t "It rained early this morning. The stone path is still wet. We walk slowly along the river. Birds call in the distance." --language en --seed 42 --emotion calm --duration-factor 1.12 --max-text-tokens 40 --interval-silence 250 --play -o output-voice01.wav
 
+# v2.0
+uv run mlx-indextts generate -m models/mlx-indexTTS-2.0 -r mlx_indextts/webui_static/samples/voice_01.wav -t "It rained early this morning. The stone path is still wet." --seed 42 --max-text-tokens 16 --play -o output-play-v20.wav
+
+# v1.5
+uv run mlx-indextts generate -m models/mlx-indexTTS-1.5 -r mlx_indextts/webui_static/samples/voice_01.wav -t "It rained early this morning. The stone path is still wet." --seed 42 --max-text-tokens 16 --play -o output-play-v15.wav
+```
+
+```bash
 # Save and reuse an NPZ speaker cache
-.venv/bin/python -m mlx_indextts.cli speaker -m models/mlx-IndexTTS-2.5-8bit -r "mlx_indextts/webui_static/samples/voice_01.wav" -o speaker-v25.npz
-.venv/bin/python -m mlx_indextts.cli generate -m models/mlx-IndexTTS-2.5-8bit -r speaker-v25.npz -t "It rained early this morning. The stone path is still wet." --language en --seed 42 -o output-npz.wav
+uv run mlx-indextts speaker -m models/mlx-IndexTTS-2.5-8bit -r "mlx_indextts/webui_static/samples/voice_01.wav" -o speaker-v25.npz
+uv run mlx-indextts generate -m models/mlx-IndexTTS-2.5-8bit -r speaker-v25.npz -t "It rained early this morning. The stone path is still wet." --language en --seed 42 -o output-npz.wav
 
 # Compare both padding modes across all three MLX versions
-.venv/bin/python scripts/benchmark.py --v25 --mlx-only -q 8 --padding both --language en --seed 42 --max-text-tokens 96 -r "mlx_indextts/webui_static/samples/voice_01.wav" -t "It rained early this morning. The stone path is still wet. We walk slowly along the river. Birds call in the distance." -o test_outputs/bench-padding-modes
+uv run python scripts/benchmark.py --v25 --mlx-only -q 8 --padding both --language en --seed 42 --max-text-tokens 96 -r "mlx_indextts/webui_static/samples/voice_01.wav" -t "It rained early this morning. The stone path is still wet. We walk slowly along the river. Birds call in the distance." -o test_outputs/bench-padding-modes
 
-# Benchmarks for 2.5, 2.0 q8, and all three MLX versions
-.venv/bin/python scripts/benchmark.py --v25-only --language en --seed 42 --max-text-tokens 96 --interval-silence 200 -r "mlx_indextts/webui_static/samples/voice_01.wav" -t "It rained early this morning. The stone path is still wet. We walk slowly along the river. Birds call in the distance." -o test_outputs/bench-v25
-.venv/bin/python scripts/benchmark.py --v20-only --mlx-only -q 8 --seed 42 --max-text-tokens 96 --interval-silence 200 -r "mlx_indextts/webui_static/samples/voice_01.wav" -t "It rained early this morning. The stone path is still wet. We walk slowly along the river. Birds call in the distance." -o test_outputs/bench-v20-q8
-.venv/bin/python scripts/benchmark.py --v25 --mlx-only -q 8 --language en --seed 42 --max-text-tokens 96 --interval-silence 200 -r "mlx_indextts/webui_static/samples/voice_01.wav" -t "It rained early this morning. The stone path is still wet. We walk slowly along the river. Birds call in the distance." -o test_outputs/bench-all-q8
+# Compare all three MLX versions with MLX padding
+uv run python scripts/benchmark.py --v25 --mlx-only -q 8 --language en --seed 42 --max-text-tokens 96 --interval-silence 200 -r "mlx_indextts/webui_static/samples/voice_01.wav" -t "It rained early this morning. The stone path is still wet. We walk slowly along the river. Birds call in the distance." -o test_outputs/bench-all-q8
+
+# Single-version benchmarks
+uv run python scripts/benchmark.py --v25-only --language en --seed 42 --max-text-tokens 96 --interval-silence 200 -r "mlx_indextts/webui_static/samples/voice_01.wav" -t "It rained early this morning. The stone path is still wet. We walk slowly along the river. Birds call in the distance." -o test_outputs/bench-v25
+uv run python scripts/benchmark.py --v20-only --mlx-only -q 8 --seed 42 --max-text-tokens 96 --interval-silence 200 -r "mlx_indextts/webui_static/samples/voice_01.wav" -t "It rained early this morning. The stone path is still wet. We walk slowly along the river. Birds call in the distance." -o test_outputs/bench-v20-q8
+uv run python scripts/benchmark.py --v15-only --mlx-only -q 8 --seed 42 --max-text-tokens 96 --interval-silence 200 -r "mlx_indextts/webui_static/samples/voice_01.wav" -t "It rained early this morning. The stone path is still wet. We walk slowly along the river. Birds call in the distance." -o test_outputs/bench-v15-q8
 ```
 
 ## Python API
 
 ```python
-# v1.5
-from mlx_indextts.generate import IndexTTS
-
-tts = IndexTTS.load_model("models/mlx-indexTTS-1.5")
-audio = tts.generate(text="Hello", ref_audio="mlx_indextts/webui_static/samples/voice_01.wav")
-tts.save_audio(audio, "output.wav")
-
-# v2.0
-from mlx_indextts.generate_v2 import IndexTTSv2
-
-tts = IndexTTSv2("models/mlx-indexTTS-2.0")
-audio = tts.generate(
-    text="Hello",
-    reference_audio="mlx_indextts/webui_static/samples/voice_01.wav",
-    output_path="output.wav",
-    emotion="calm",
-    emo_alpha=0.65,
-)
-
 # v2.5
 from mlx_indextts import IndexTTSv25
 
@@ -268,8 +256,31 @@ audio = tts.generate(
     text="It grew quiet outside.",
     reference_audio="mlx_indextts/webui_static/samples/voice_01.wav",
     language="en",
-    output_path="output-v25.wav",
+    output_path="output-api-v25.wav",
 )
+```
+
+```python
+# v2.0
+from mlx_indextts.generate_v2 import IndexTTSv2
+
+tts = IndexTTSv2("models/mlx-indexTTS-2.0")
+audio = tts.generate(
+    text="Hello",
+    reference_audio="mlx_indextts/webui_static/samples/voice_01.wav",
+    output_path="output-api-v20.wav",
+    emotion="calm",
+    emo_alpha=0.65,
+)
+```
+
+```python
+# v1.5
+from mlx_indextts.generate import IndexTTS
+
+tts = IndexTTS.load_model("models/mlx-indexTTS-1.5")
+audio = tts.generate(text="Hello", ref_audio="mlx_indextts/webui_static/samples/voice_01.wav")
+tts.save_audio(audio, "output-api-v15.wav")
 ```
 
 ## CLI Options
@@ -307,14 +318,14 @@ v2.5 only:
 
 ## Version Comparison
 
-| Feature | 1.5 | 2.0 | 2.5 |
+| Feature | 2.5 | 2.0 | 1.5 |
 |---|---|---|---|
-| Sample rate | 24 kHz | 22.05 kHz | 22.05 kHz |
-| Default maximum acoustic tokens per segment | 800 | 1500 | 1500 |
-| Default sampling temperature | 1.0 | 0.8 | 0.8 |
-| Emotion control | — | 8 emotions | 8 emotions, separate emotion audio |
-| Model-level duration control | — | — | Yes |
-| Speech languages | Chinese, English | Chinese, English | Chinese, English, Japanese, Spanish, Arabic |
+| Sample rate | 22.05 kHz | 22.05 kHz | 24 kHz |
+| Default maximum acoustic tokens per segment | 1500 | 1500 | 800 |
+| Default sampling temperature | 0.8 | 0.8 | 1.0 |
+| Emotion control | 8 emotions, separate emotion audio | 8 emotions | — |
+| Model-level duration control | Yes | — | — |
+| Speech languages | Chinese, English, Japanese, Spanish, Arabic | Chinese, English | Chinese, English |
 | Speaker NPZ and GPT quantization | Yes | Yes | Yes |
 
 Emotion names: `happy`, `angry`, `sad`, `afraid`, `disgusted`,
@@ -344,10 +355,10 @@ RTF is synthesis time divided by audio duration.
 
 | Model | Padding | Model load | Audio | Synthesis | RTF | Peak active MLX memory |
 |---|---|---:|---:|---:|---:|---:|
-| 1.5 | MLX | 0.21 s | 9.13 s | 4.50 s | 0.492 | 4.70 GiB |
+| 2.5 | MLX | 1.30 s | 8.06 s | 8.10 s | 1.006 | 4.54 GiB |
 | 2.0 | MLX | 1.59 s | 8.68 s | 9.45 s | 1.088 | 6.06 GiB |
 | 2.0 | NumPy | 1.56 s | 8.68 s | 9.70 s | 1.116 | 4.40 GiB |
-| 2.5 | MLX | 1.30 s | 8.06 s | 8.10 s | 1.006 | 4.54 GiB |
+| 1.5 | MLX | 0.21 s | 9.13 s | 4.50 s | 0.492 | 4.70 GiB |
 
 A separate 2.5 test used an original reference recording, seed 42, and
 three segments totaling 44.80 s. The table shows the sampled macOS physical
