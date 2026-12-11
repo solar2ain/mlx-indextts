@@ -160,15 +160,6 @@ class IndexTTSv25(IndexTTSv2):
             self.text_frontend.normalizer.load_glossary(glossary)
         self._init_mel_config()
 
-    @staticmethod
-    def _resolve_torch_device(device: str) -> str:
-        requested = str(device).lower()
-        if requested.startswith("mps") and not torch.backends.mps.is_available():
-            return "cpu"
-        if requested.startswith("cuda") and not torch.cuda.is_available():
-            return "cpu"
-        return requested
-
     def _init_mlx_models_v25(self) -> None:
         from mlx_indextts.config import IndexTTSConfig
         from mlx_indextts.models.bigvgan_v2 import BigVGANV2, BigVGANV2Config

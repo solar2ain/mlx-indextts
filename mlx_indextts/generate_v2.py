@@ -128,7 +128,7 @@ class IndexTTSv2:
             mx.set_memory_limit(int(memory_limit_gb * 1024 * 1024 * 1024))
 
         self.model_dir = Path(model_dir)
-        self.device = device
+        self.device = self._resolve_torch_device(device)
         self.quantize_bits = quantize_bits
 
         # mlx_model_dir is same as model_dir in unified structure
@@ -197,6 +197,16 @@ class IndexTTSv2:
         self.cache = {}
 
         print("IndexTTS 2.0 ready!")
+
+    @staticmethod
+    def _resolve_torch_device(device: str) -> str:
+        """Select the PyTorch device used for reference audio preprocessing."""
+        requested = str(device).lower()
+        if requested.startswith("mps") and not torch.backends.mps.is_available():
+            return "cpu"
+        if requested.startswith("cuda") and not torch.cuda.is_available():
+            return "cpu"
+        return requested
 
     def _init_vq2emb(self):
         """Initialize MLX vq2emb (codebook embedding + linear projection).
@@ -366,6 +376,8 @@ class IndexTTSv2:
             print(f"  Applying runtime {self.quantize_bits}-bit quantization to GPT...")
             nn.quantize(self.gpt.gpt, bits=self.quantize_bits, group_size=64)
 
+        self.gpt.eval()
+
         # S2Mel (MLX) - we only use CFM part for inference
         print("Loading S2Mel (MLX)...")
         self.s2mel_mlx = S2Mel()
@@ -378,6 +390,7 @@ class IndexTTSv2:
         bigvgan_config = BigVGANV2Config()
         self.bigvgan_mlx = BigVGANV2(bigvgan_config)
         self.bigvgan_mlx.load_weights(self.bigvgan_weights_path)
+        self.bigvgan_mlx.eval()
         print(f"BigVGAN v2 (MLX) loaded from {self.bigvgan_weights_path}")
 
     def _init_tokenizer(self):

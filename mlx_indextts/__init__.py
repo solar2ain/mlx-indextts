@@ -6,7 +6,7 @@ if TYPE_CHECKING:
     from mlx_indextts.generate import IndexTTS
     from mlx_indextts.generate_v25 import IndexTTSv25
 
-__version__ = "0.1.0"
+__version__ = "0.2.0rc1"
 __all__ = ["IndexTTS", "IndexTTSv25"]
 
 
