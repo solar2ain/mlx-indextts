@@ -1014,6 +1014,11 @@ v25 = [
     { name = "unidic-lite" },
 ]
 
+[package.dev-dependencies]
+inference = [
+    { name = "mlx-indextts", extra = ["v25"] },
+]
+
 [package.metadata]
 requires-dist = [
     { name = "einops", marker = "extra == 'v2'", specifier = ">=0.8.0" },
@@ -1045,6 +1050,9 @@ requires-dist = [
     { name = "wetext", specifier = ">=0.1.2" },
 ]
 provides-extras = ["convert", "v2", "v25", "qwen", "dev"]
+
+[package.metadata.requires-dev]
+inference = [{ name = "mlx-indextts", extras = ["v25"] }]
 
 [[package]]
 name = "mlx-lm"
