@@ -130,4 +130,3 @@ uv run --extra v25 python scripts/test_benchmark.py --v25 --mlx-only -q 8 --padd
 - [IndexTTS](https://github.com/index-tts/index-tts) 提供原始 PyTorch 实现，[MLX](https://github.com/ml-explore/mlx) 提供 Apple Silicon 推理框架。
 - 感谢 [Jup33Q](https://github.com/Jup33Q/mlx-indextts/commit/4f7e2fd)、[oc007us](https://github.com/oc007us/mlx-indextts/commit/0840c6a) 和 [samni728](https://github.com/samni728/mlx-indextts2.5/commit/297e303) 对离线模型加载、依赖和 CAMPPlus 加载的贡献。
 - 感谢 [vanch007 和贡献者](https://github.com/vanch007/mlx-indextts2/pull/3) 对 2.5 移植、分词器、模型转换和音色缓存的贡献。2.0 采样改进也基于 [alexthecarp](https://github.com/alexthecarp/mlx-indextts/commit/c610832) 和 [zjhChester](https://github.com/zjhChester/mlx-indextts/commit/bf9c942) 的工作。
-- 感谢 Codex 参与 GPU 实测、播放和内存改进、WebUI 开发及回归验证。
