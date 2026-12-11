@@ -146,6 +146,29 @@ fieldset { border: 0; margin: 17px 0 0; padding: 0; min-width: 0; }
 .parameter-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 12px 0; }
 .parameter-grid label { font-size: 12px; color: var(--muted); }
 .parameter-grid input { display: block; margin-top: 4px; }
+.duration-factor-field,
+.parameters [data-group="v25"] .parameter-grid > label {
+  display: flex; flex-direction: column; gap: 4px;
+}
+.parameters [data-group="v25"] .parameter-grid select { margin-top: 0; }
+.duration-factor-field small { color: var(--muted); font-size: 11px; }
+.duration-factor-controls {
+  display: grid; grid-template-columns: minmax(0, 1fr) 24px;
+  grid-template-rows: repeat(2, 1fr);
+}
+.duration-factor-controls input {
+  grid-column: 1; grid-row: 1 / -1; appearance: textfield;
+  margin: 0; border-radius: 8px 0 0 8px;
+}
+.duration-factor-controls input::-webkit-inner-spin-button,
+.duration-factor-controls input::-webkit-outer-spin-button { appearance: none; margin: 0; }
+.duration-factor-controls button {
+  grid-column: 2; padding: 0; border: 1px solid #d3d8eb; border-left: 0;
+  color: var(--violet); background: var(--white); font-size: 13px; line-height: 1;
+}
+.duration-factor-controls button:first-of-type { border-top-right-radius: 8px; }
+.duration-factor-controls button:last-of-type { border-top: 0; border-bottom-right-radius: 8px; }
+.duration-factor-controls button:hover { background: var(--tint); }
 
 @media (min-width: 666px) {
   .page-heading h1 { font-size: clamp(34px, 3.8vw, 42px); }
