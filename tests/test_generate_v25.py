@@ -104,6 +104,7 @@ def test_segment_stream_marks_only_final_chunk_complete():
         )
     )
     runtime.gpt = SimpleNamespace(
+        max_mel_tokens=1815,
         text_pos_embedding=SimpleNamespace(
             emb=SimpleNamespace(weight=mx.zeros((602, 4)))
         ),
@@ -141,3 +142,47 @@ def test_segment_stream_marks_only_final_chunk_complete():
     assert [chunk.completed for chunk in chunks] == [False, True]
     assert all(chunk.segment_count == 2 for chunk in chunks)
     assert runtime.last_generation_info["language_ambiguous"] is True
+
+
+@pytest.mark.parametrize("version", ["2.0", "2.5"])
+def test_generation_rejects_over_budget_before_preparing_reference(version):
+    from types import SimpleNamespace
+
+    from mlx_indextts.generate_v2 import IndexTTSv2
+    from mlx_indextts.generate_v25 import IndexTTSv25
+
+    engine_type = IndexTTSv2 if version == "2.0" else IndexTTSv25
+    engine = engine_type.__new__(engine_type)
+    engine.gpt = SimpleNamespace(max_mel_tokens=12)
+    with pytest.raises(ValueError, match="max_mel_tokens must be between 1 and 12"):
+        engine.generate("你好", "unavailable.wav", max_mel_tokens=13)
+
+
+def test_length_regulator_receives_float32_codec_features():
+    from types import SimpleNamespace
+
+    import mlx.core as mx
+
+    from mlx_indextts.generate_v25 import IndexTTSv25
+
+    runtime = IndexTTSv25.__new__(IndexTTSv25)
+    runtime.use_gpt_latent = False
+    runtime.semantic_codec_mlx = SimpleNamespace(
+        decode=lambda codes: mx.zeros((1, 4, 2), dtype=mx.float16),
+    )
+
+    def length_regulator(semantic, lengths, **kwargs):
+        assert semantic.dtype == mx.float32
+        return mx.zeros((1, lengths.item(), 2)), None, None, None, None
+
+    runtime.s2mel_mlx = SimpleNamespace(
+        length_regulator=length_regulator,
+        cfm=SimpleNamespace(inference=lambda mu, **kwargs: mx.zeros((1, 80, mu.shape[1]))),
+    )
+    runtime.bigvgan_mlx = lambda mel: mx.zeros((1, 1, mel.shape[-1] * 256))
+    audio = runtime._synthesize_segment(
+        text_tokens=mx.array([[10]]), codes=[1, 2], conditioning=mx.zeros((1, 3, 4)),
+        prompt_condition=mx.zeros((1, 2, 2)), ref_mel=mx.zeros((1, 80, 2)), style=mx.zeros((1, 192)),
+        diffusion_steps=1, cfg_rate=0.7, duration_factor=1.0,
+    )
+    assert audio.shape == (6 * 256,)

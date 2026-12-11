@@ -117,7 +117,8 @@ def split_text_by_tokens(
     """Split text within the GPT position budget without breaking annotations."""
 
     prefix_tokens = tokenizer.token_count(language_prefix)
-    budget = max(1, min(max_tokens, text_position_capacity - 2) - prefix_tokens)
+    # Reserve space for GPT's start/stop pair and the tokenizer's trailing ID.
+    budget = max(1, min(max_tokens, text_position_capacity - 3) - prefix_tokens)
     if tokenizer.token_count(text) <= budget:
         return [text]
 
@@ -198,6 +199,8 @@ def prepare_v25_tokens(
         tuple(tokenizer.encode(prefix + segment, allowed_special="all") + [1])
         for segment in segments
     )
+    if any(len(ids) > text_position_capacity - 2 for ids in token_ids):
+        raise ValueError("Text segment exceeds the model's text positions. Shorten the text or pronunciation annotation.")
     return PreparedV25Text(
         language=resolution.language,
         language_id=language_id(resolution.language),

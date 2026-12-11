@@ -20,7 +20,7 @@ from omegaconf import OmegaConf
 
 from mlx_indextts.audio import LiveAudio, time_stretch_wsola
 from mlx_indextts.generate import compress_silence, crossfade_segments
-from mlx_indextts.generation_options import validate_speed
+from mlx_indextts.generation_options import validate_speed, validate_token_limits
 from mlx_indextts.generate_v2 import (
     EMOTION_CATEGORIES,
     IndexTTSv2,
@@ -457,6 +457,9 @@ class IndexTTSv25(IndexTTSv2):
             latent = _resample_sequence_nearest(latent, semantic.shape[1])
             semantic = semantic + latent
 
+        # The reference implementation runs this acoustic path outside autocast.
+        # Half-precision length regulation can collapse the output for longer segments.
+        semantic = semantic.astype(mx.float32)
         target_length = max(1, int(semantic.shape[1] * 1.72 * duration_factor))
         cond, _, _, _, _ = self.s2mel_mlx.length_regulator(
             semantic,
@@ -514,8 +517,7 @@ class IndexTTSv25(IndexTTSv2):
     ) -> Iterator[StreamChunk]:
         if not text or not text.strip():
             raise ValueError("text must not be empty")
-        if max_mel_tokens < 1 or max_text_tokens_per_segment < 1:
-            raise ValueError("token limits must be positive")
+        validate_token_limits(max_mel_tokens, max_text_tokens_per_segment, self.gpt.max_mel_tokens)
         if diffusion_steps < 1:
             raise ValueError("diffusion_steps must be positive")
         validate_speed(speed)
