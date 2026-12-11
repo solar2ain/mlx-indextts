@@ -1,0 +1,567 @@
+"use strict";
+
+const el = (id) => document.getElementById(id);
+const form = el("studio");
+const model = el("model");
+const manuscript = el("manuscript");
+const voices = el("voices");
+const status = el("status");
+const monitor = el("result-audio");
+const download = el("download");
+const canvas = el("waveform");
+const preview = new Audio();
+
+const state = {
+  options: null,
+  reference: { kind: "sample", id: "girl" },
+  caches: [],
+  busy: false,
+  previewing: null,
+  waveform: null,
+  residentModel: null,
+};
+
+const example = "清晨下过一阵小雨。石板路还湿着。\n我们沿着河边慢慢往前走。远处传来几声鸟叫。";
+
+function showStatus(message, error = false) {
+  if (status.textContent !== message) status.textContent = message;
+  status.classList.toggle("error", error);
+}
+
+function currentModel() {
+  return state.options?.models.find((entry) => entry.id === model.value);
+}
+
+function updateControls() {
+  const length = manuscript.value.length.toLocaleString("en-US");
+  const limit = manuscript.maxLength.toLocaleString("en-US");
+  el("text-count").textContent = `${length} / ${limit} 字符`;
+  el("clear-text").hidden = !manuscript.value;
+  const selectedModel = currentModel();
+  const valid = Boolean(selectedModel && state.reference && !state.busy);
+  model.disabled = state.busy || !state.options?.models.length;
+  el("generate").disabled = !valid || !manuscript.value.trim();
+  el("cache").disabled = !valid || state.reference.kind === "cache" ||
+    (state.reference.kind === "upload" && /\.npz$/i.test(state.reference.file.name));
+  el("unload").hidden = !state.residentModel;
+  el("unload").disabled = state.busy;
+  el("resident-status").hidden = !state.residentModel;
+  el("resident-status").textContent = state.residentModel ? `已常驻 ${state.residentModel}` : "";
+  const sample = state.options?.samples.find((entry) => entry.id === state.reference?.id);
+  const cache = state.caches.find((entry) => entry.id === state.reference?.id);
+  const name = sample?.name || cache?.name || state.reference?.file?.name;
+  el("selected-voice").textContent = name ? `已选 ${name}` : "";
+  el("builtin-cache-label").hidden = state.reference?.kind !== "sample" || !selectedModel?.presets.includes(state.reference.id);
+}
+
+function selectReference(reference) {
+  state.reference = reference;
+  for (const input of voices.querySelectorAll("input")) {
+    input.checked = input.value === reference?.id;
+  }
+  updateControls();
+}
+
+function voiceRow(reference, name, ...actions) {
+  const row = document.createElement("div");
+  row.className = "voice";
+  const label = document.createElement("label");
+  const input = document.createElement("input");
+  input.type = "radio";
+  input.name = "voice";
+  input.value = reference.id;
+  input.addEventListener("change", () => selectReference(reference));
+  const title = document.createElement("span");
+  title.textContent = name;
+  title.title = name;
+  label.append(input, title);
+  row.append(label, ...actions);
+  return row;
+}
+
+function voiceTag(text) {
+  const tag = document.createElement("span");
+  tag.className = "voice-tag";
+  tag.textContent = text;
+  return tag;
+}
+
+function stopPreview() {
+  preview.pause();
+  if (state.previewing) {
+    state.previewing.textContent = "试听";
+    state.previewing.setAttribute("aria-pressed", "false");
+    state.previewing = null;
+  }
+}
+
+function previewButton(url, name) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "voice-action";
+  button.textContent = "试听";
+  button.setAttribute("aria-label", `试听 ${name}`);
+  button.setAttribute("aria-pressed", "false");
+  button.addEventListener("click", async () => {
+    const wasPlaying = state.previewing === button;
+    stopPreview();
+    if (wasPlaying) return;
+    monitor.pause();
+    preview.src = url;
+    state.previewing = button;
+    button.textContent = "停止";
+    button.setAttribute("aria-pressed", "true");
+    try {
+      await preview.play();
+    } catch (error) {
+      if (state.previewing === button) stopPreview();
+      if (error.name !== "AbortError") showStatus("无法播放该参考音频。", true);
+    }
+  });
+  return button;
+}
+
+async function deleteCache(cache) {
+  if (state.busy || !window.confirm(`删除「${cache.name}」的 NPZ？`)) return;
+  try {
+    await requestJSON(`/api/caches/${cache.id}`, { method: "DELETE" });
+    state.caches = state.caches.filter((item) => item.id !== cache.id);
+    if (state.reference?.id === cache.id) state.reference = { kind: "sample", id: "girl" };
+    renderVoices();
+    showStatus("已删除预制音色");
+  } catch (error) {
+    showStatus(error.message, true);
+  }
+}
+
+function renderVoices() {
+  stopPreview();
+  const filter = el("voice-source").value;
+  const query = el("voice-search").value.trim().toLocaleLowerCase();
+  const matches = (name) => name.toLocaleLowerCase().includes(query);
+  const entries = [];
+  const selectedModel = currentModel();
+  for (const { id, name, local } of state.options.samples) {
+    if (!matches(name) || (filter !== "all" && filter !== (local ? "local" : "built-in"))) continue;
+    const previewAction = previewButton(`/samples/${id}`, name);
+    const actions = selectedModel?.presets.includes(id) ? [voiceTag("已预制"), previewAction] : [previewAction];
+    entries.push(voiceRow({ kind: "sample", id }, name, ...actions));
+  }
+  for (const cache of state.caches.filter((item) => item.model === model.value)) {
+    if (!matches(cache.name) || (filter !== "all" && filter !== "cache")) continue;
+    const link = document.createElement("a");
+    link.className = "voice-action";
+    link.href = `/api/jobs/${cache.id}/file?download=1`;
+    link.textContent = "下载";
+    link.setAttribute("aria-label", `下载 ${cache.name} 的 NPZ`);
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "voice-action voice-delete";
+    remove.textContent = "删除";
+    remove.setAttribute("aria-label", `删除 ${cache.name} 的 NPZ`);
+    remove.addEventListener("click", () => deleteCache(cache));
+    entries.unshift(voiceRow(cache, `${cache.name}（NPZ）`, link, remove));
+  }
+  if (state.upload && matches(state.upload.file.name) &&
+      (filter === "all" || filter === "local" || (filter === "cache" && /\.npz$/i.test(state.upload.file.name)))) {
+    entries.unshift(voiceRow(state.upload, state.upload.file.name));
+  }
+  if (!entries.length) {
+    const empty = document.createElement("p");
+    empty.className = "hint";
+    empty.textContent = query ? "没有匹配的音色" : "这里还没有音色";
+    entries.push(empty);
+  }
+  voices.replaceChildren(...entries);
+  selectReference(state.reference);
+}
+
+async function requestJSON(url, options) {
+  const response = await fetch(url, options);
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || `请求失败（${response.status}）`);
+  return data;
+}
+
+function readFile(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(",", 2)[1]);
+    reader.onerror = () => reject(new Error("无法读取参考文件。"));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function referencePayload(reference, usePreset = false) {
+  if (reference.kind === "upload") {
+    return { kind: "upload", name: reference.file.name, data: await readFile(reference.file) };
+  }
+  const kind = usePreset && reference.kind === "sample" && currentModel()?.presets.includes(reference.id)
+    ? "preset" : reference.kind;
+  return { kind, id: reference.id };
+}
+
+const emotionLabels = {
+  reference: "跟随参考音色", calm: "平静", happy: "高兴", sad: "悲伤", angry: "愤怒",
+  afraid: "恐惧", disgusted: "反感", melancholic: "低落", surprised: "惊讶",
+  mix: "混合情绪", audio: "独立音频参考", text: "根据文本推断",
+};
+const choiceLabels = { fp32: "模型默认", auto: "自动", verbose: "详细", normal: "标准", quiet: "安静" };
+
+function renderParameters() {
+  const sections = [];
+  for (const group of state.options.parameters) {
+    const fieldset = document.createElement("fieldset");
+    fieldset.dataset.group = group.id;
+    const title = document.createElement("legend");
+    title.textContent = group.name;
+    const fields = document.createElement("div");
+    fields.className = "parameter-grid";
+    for (const field of group.fields) {
+      const label = document.createElement("label");
+      label.textContent = field.label;
+      const input = document.createElement(field.choices ? "select" : "input");
+      input.id = `parameter-${field.id}`;
+      if (field.choices) {
+        for (const choice of field.choices) input.append(new Option(choiceLabels[choice] || choice, choice));
+        input.value = field.default;
+      } else {
+        input.type = "number";
+        input.step = field.integer ? "1" : "any";
+        input.min = field.min;
+        if (field.max !== null) input.max = field.max;
+        input.placeholder = field.default;
+      }
+      label.append(input);
+      fields.append(label);
+    }
+    fieldset.append(title, fields);
+    sections.push(fieldset);
+  }
+  el("parameter-groups").replaceChildren(...sections);
+  el("emotion-mix").replaceChildren(...state.options.emotions.map((name) => {
+    const label = document.createElement("label");
+    label.textContent = emotionLabels[name];
+    const input = document.createElement("input");
+    input.id = `weight-${name}`;
+    input.type = "number";
+    input.min = 0;
+    input.max = 1;
+    input.step = "any";
+    input.placeholder = "0";
+    label.append(input);
+    return label;
+  }));
+  const audio = el("emotion-reference");
+  audio.replaceChildren(new Option("选择内置参考音色", ""));
+  for (const sample of state.options.samples) audio.append(new Option(sample.name, sample.id));
+}
+
+function updateEmotion() {
+  const mode = el("emotion").value;
+  el("emotion-mix").hidden = mode !== "mix";
+  for (const input of el("emotion-mix").querySelectorAll("input")) input.disabled = mode !== "mix";
+  el("emotion-audio-field").hidden = mode !== "audio";
+  el("emotion-text-field").hidden = mode !== "text";
+  el("qwen-hint").hidden = state.options.qwenAvailable;
+}
+
+function updateModelSettings() {
+  const selected = currentModel();
+  const version = selected?.version;
+  for (const section of el("parameter-groups").children) {
+    section.disabled = section.hidden =
+      (section.dataset.group === "acoustics" && version === "1.5") ||
+      (section.dataset.group === "v25" && version !== "2.5");
+  }
+  const quantize = el("parameter-quantize");
+  if (selected?.quantize) quantize.value = String(selected.quantize);
+  else if (quantize.disabled) quantize.value = "fp32";
+  quantize.disabled = Boolean(selected?.quantize);
+  const emotion = el("emotion");
+  const modes = ["reference"];
+  if (version && version !== "1.5") modes.push(...state.options.emotions, "mix");
+  if (version === "2.5") modes.push("audio", "text");
+  const previous = emotion.value;
+  emotion.replaceChildren(...modes.map((mode) => new Option(emotionLabels[mode], mode)));
+  emotion.value = modes.includes(previous) ? previous : "reference";
+  el("emotion-field").hidden = !version || version === "1.5";
+  updateEmotion();
+}
+
+function readSettings() {
+  const settings = {};
+  for (const group of state.options.parameters) {
+    for (const field of group.fields) {
+      const input = el(`parameter-${field.id}`);
+      if (!input.disabled && input.value !== "") settings[field.id] = field.choices ? input.value : input.valueAsNumber;
+    }
+  }
+  return settings;
+}
+
+async function readEmotion(body) {
+  body.emotion = el("emotion").value;
+  if (body.emotion === "mix") {
+    body.weights = Object.fromEntries(state.options.emotions.map((name) =>
+      [name, el(`weight-${name}`).valueAsNumber || 0]
+    ));
+  } else if (body.emotion === "audio") {
+    const file = el("emotion-file").files[0];
+    if (file && (!file.size || file.size > state.options.referenceLimit)) throw new Error("情绪参考文件须小于或等于 16 MB。");
+    body.emotionReference = file
+      ? await referencePayload({ kind: "upload", file })
+      : { kind: "sample", id: el("emotion-reference").value };
+  } else if (body.emotion === "text") {
+    body.emotionText = el("emotion-text").value;
+  }
+}
+
+function updateLog(lines) {
+  if (!lines.length) return;
+  const log = el("log");
+  const content = lines.join("\n");
+  if (log.textContent === content) return;
+  log.textContent = content;
+  log.scrollTop = log.scrollHeight;
+  el("log-box").hidden = false;
+  for (const line of [...lines].reverse()) {
+    const match = line.match(/^(?:Generating segment (\d+\/\d+)|Segment (\d+\/\d+) ready)/);
+    if (match) {
+      showStatus(match[1] ? `正在合成第 ${match[1]} 段` : `第 ${match[2]} 段已完成`);
+      return;
+    }
+    if (line.startsWith("Audio saved")) return showStatus("音频已保存，任务即将结束");
+    if (line.startsWith("Computing speaker conditioning")) return showStatus("正在预制音色");
+    if (line.startsWith("Preparing reference")) return showStatus("正在处理参考音色和文稿");
+    if (line.startsWith("Reusing resident")) return showStatus("正在复用常驻模型");
+    if (line.startsWith("Loading") || line.includes("] Loading")) return showStatus("正在加载模型");
+  }
+}
+
+function drawWaveform() {
+  if (canvas.hidden || !state.waveform) return;
+  const peaks = state.waveform;
+  const scale = window.devicePixelRatio || 1;
+  canvas.width = Math.round(canvas.clientWidth * scale);
+  canvas.height = Math.round(canvas.clientHeight * scale);
+  const context = canvas.getContext("2d");
+  const { width, height } = canvas;
+  const columns = Math.max(1, Math.min(peaks.length, Math.floor(width / (3.5 * scale))));
+  const progress = monitor.duration ? monitor.currentTime / monitor.duration : 0;
+  for (let column = 0; column < columns; column++) {
+    const start = Math.floor(column * peaks.length / columns);
+    const end = Math.floor((column + 1) * peaks.length / columns);
+    let peak = 0;
+    for (let index = start; index < end; index++) peak = Math.max(peak, peaks[index]);
+    const bar = Math.max(scale, peak * height * .9);
+    context.fillStyle = column / columns < progress ? "#77e2c1" : "#b1afff";
+    context.fillRect(column * width / columns, (height - bar) / 2, 1.7 * scale, bar);
+  }
+}
+
+async function loadWaveform(url) {
+  const Context = window.AudioContext || window.webkitAudioContext;
+  if (!Context) return;
+  let context;
+  try {
+    const response = await fetch(url);
+    if (!response.ok || Number(response.headers.get("Content-Length")) > 32 * 1024 * 1024) return;
+    context = new Context();
+    const audio = await context.decodeAudioData(await response.arrayBuffer());
+    if (monitor.getAttribute("src") !== url) return;
+    const samples = audio.getChannelData(0);
+    const size = Math.ceil(samples.length / 1200);
+    const peaks = new Float32Array(Math.ceil(samples.length / size));
+    for (let index = 0; index < samples.length; index++) {
+      const column = Math.floor(index / size);
+      peaks[column] = Math.max(peaks[column], Math.abs(samples[index]));
+    }
+    state.waveform = peaks;
+    canvas.hidden = false;
+    el("wave-grid").hidden = true;
+    drawWaveform();
+  } catch {
+    // The native audio player remains available when wave decoding is unsupported.
+  } finally {
+    if (context) await context.close();
+  }
+}
+
+function showWav(url, lines) {
+  monitor.src = url;
+  monitor.hidden = false;
+  download.href = `${url}?download=1`;
+  download.hidden = false;
+  showStatus("合成完成");
+  const statistics = el("statistics");
+  const rtf = lines.join(" ").match(/\bRTF[:= ]+([\d.]+)/i);
+  monitor.onloadedmetadata = () => {
+    const duration = monitor.duration;
+    if (!Number.isFinite(duration)) return;
+    statistics.textContent = `${duration.toFixed(2)} 秒${rtf ? `　RTF ${rtf[1].replace(/\.$/, "")}` : ""}`;
+    statistics.hidden = false;
+  };
+  loadWaveform(url);
+}
+
+async function run(action) {
+  if (state.busy || !currentModel() || !state.reference) return;
+  const reference = state.reference;
+  const modelId = model.value;
+  if (action === "generate" && !form.reportValidity()) return;
+  state.busy = true;
+  updateControls();
+  stopPreview();
+  monitor.pause();
+  showStatus("正在提交任务");
+  el("log").textContent = "";
+  el("log-box").hidden = true;
+  el("log-box").open = false;
+  if (action === "generate") {
+    monitor.hidden = true;
+    monitor.removeAttribute("src");
+    monitor.load();
+    download.hidden = true;
+    canvas.hidden = true;
+    el("statistics").hidden = true;
+    el("wave-grid").hidden = false;
+    state.waveform = null;
+  }
+  try {
+    const body = {
+      model: modelId, action, settings: readSettings(), resident: el("resident").checked,
+      reference: await referencePayload(reference, action === "generate" && el("builtin-cache").checked),
+    };
+    if (action === "generate") {
+      body.text = manuscript.value;
+      body.play = el("play").checked;
+      await readEmotion(body);
+    }
+    const { id } = await requestJSON("/api/jobs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    showStatus(action === "speaker" ? "正在预制音色" : "正在生成语音");
+    let job = await requestJSON(`/api/jobs/${id}`);
+    while (job.status === "running") {
+      updateLog(job.lines);
+      await new Promise((resolve) => setTimeout(resolve, 650));
+      job = await requestJSON(`/api/jobs/${id}`);
+    }
+    updateLog(job.lines);
+    state.residentModel = job.residentModel;
+    if (job.status === "failed") {
+      el("log-box").open = true;
+      throw new Error("CLI 任务失败。请展开日志查看错误。");
+    }
+    if (action === "generate") {
+      showWav(`/api/jobs/${id}/file`, job.lines);
+    } else {
+      const name = reference.kind === "sample"
+        ? state.options.samples.find((sample) => sample.id === reference.id).name
+        : reference.file.name.replace(/\.[^.]+$/, "");
+      const cache = { kind: "cache", id, model: modelId, name };
+      state.caches.unshift(cache);
+      if (model.value === modelId) state.reference = cache;
+      el("voice-search").value = "";
+      el("voice-source").value = "cache";
+      renderVoices();
+      showStatus("音色 NPZ 已预制，可直接合成或下载");
+    }
+  } catch (error) {
+    showStatus(error.message, true);
+  } finally {
+    state.busy = false;
+    updateControls();
+  }
+}
+
+async function init() {
+  try {
+    state.options = await requestJSON("/api/options");
+    manuscript.maxLength = state.options.textLimit;
+    model.replaceChildren(...state.options.models.map(({ id, version }) => {
+      const option = document.createElement("option");
+      option.value = id;
+      option.textContent = id.includes(version) ? id : `IndexTTS ${version} (${id})`;
+      return option;
+    }));
+    if (!state.options.models.length) {
+      model.append(new Option("未发现已转换模型", ""));
+      model.disabled = true;
+      el("model-hint").textContent = `请将已转换的模型放到 ${state.options.modelsDir} 后重启。`;
+      el("model-hint").hidden = false;
+    }
+    state.caches = state.options.caches.map((cache) => ({ ...cache, kind: "cache" }));
+    state.residentModel = state.options.residentModel;
+    el("resident").checked = state.options.residentDefault;
+    renderParameters();
+    updateModelSettings();
+    renderVoices();
+    el("connection").textContent = "本机服务已连接";
+    el("connection-dot").classList.add("ready");
+  } catch {
+    el("connection").textContent = "本机服务连接失败";
+    showStatus("请在终端启动 WebUI，然后刷新页面。", true);
+  }
+}
+
+form.addEventListener("invalid", (event) => {
+  const details = event.target.closest("details");
+  if (details) details.open = true;
+}, true);
+form.addEventListener("submit", (event) => {
+  event.preventDefault();
+  run("generate");
+});
+el("cache").addEventListener("click", () => run("speaker"));
+manuscript.addEventListener("input", updateControls);
+el("insert-example").addEventListener("click", () => {
+  manuscript.value = example;
+  manuscript.focus();
+  updateControls();
+});
+el("clear-text").addEventListener("click", () => {
+  manuscript.value = "";
+  manuscript.focus();
+  updateControls();
+});
+model.addEventListener("change", () => {
+  if (state.reference.kind === "cache") state.reference = { kind: "sample", id: "girl" };
+  updateModelSettings();
+  renderVoices();
+});
+el("voice-source").addEventListener("change", renderVoices);
+el("voice-search").addEventListener("input", renderVoices);
+el("emotion").addEventListener("change", updateEmotion);
+el("unload").addEventListener("click", async () => {
+  try {
+    await requestJSON("/api/resident", { method: "DELETE" });
+    state.residentModel = null;
+    updateControls();
+    showStatus("已释放常驻模型");
+  } catch (error) {
+    showStatus(error.message, true);
+  }
+});
+el("reference-file").addEventListener("change", (event) => {
+  const file = event.target.files[0];
+  event.target.value = "";
+  if (!file || !state.options) return;
+  if (!file.size || file.size > state.options.referenceLimit) {
+    showStatus("请选择不超过 16 MB 的参考文件。", true);
+    return;
+  }
+  state.upload = { kind: "upload", id: "uploaded-file", file };
+  state.reference = state.upload;
+  el("voice-source").value = "all";
+  el("voice-search").value = "";
+  renderVoices();
+});
+monitor.addEventListener("play", stopPreview);
+monitor.addEventListener("timeupdate", drawWaveform);
+preview.addEventListener("ended", stopPreview);
+new ResizeObserver(drawWaveform).observe(canvas);
+init();

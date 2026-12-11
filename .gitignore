@@ -42,6 +42,7 @@ ref_audios/
 *.pth
 *.pt
 *.npz
+!/mlx_indextts/webui_static/presets/*.npz
 /output*.wav
 /tmp/
 
