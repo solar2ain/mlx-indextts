@@ -357,7 +357,7 @@ three segments totaling 44.80 s. The table shows the sampled macOS physical
 footprint of the Python process over the full run, including preprocessing
 and cached buffers.
 
-| Cache limit | Model load | Synthesis | RTF | Peak process footprint |
+| Cache limit | Model load | Synthesis (includes reference preprocessing) | RTF | Peak process footprint |
 |---|---:|---:|---:|---:|
 | 1 GiB | 1.35 s | 35.04 s | 0.782 | 9.09 GiB |
 | 2 GiB | 1.31 s | 32.68 s | 0.730 | 10.42 GiB |
