@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>声音工作台 | MLX IndexTTS</title>
+  <link rel="icon" type="image/png" href="/favicon.png">
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="MLX IndexTTS 首页">
+        <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+        <span>MLX <strong>IndexTTS</strong></span>
+      </a>
+      <span class="connection"><i id="connection-dot"></i><span id="connection">连接中</span></span>
+    </header>
+    <main>
+      <div class="page-heading">
+        <h1>声音工作台</h1>
+        <p>输入文稿，选一个参考音色，在 Mac 上合成语音。</p>
+      </div>
+      <form id="studio">
+        <section class="monitor" aria-labelledby="monitor-title">
+          <div class="monitor-top">
+            <h2 id="monitor-title">合成试听</h2>
+            <span id="statistics" hidden></span>
+            <a id="download" class="download" hidden>下载 WAV <span aria-hidden="true">↓</span></a>
+          </div>
+          <div class="wave-zone">
+            <canvas id="waveform" role="img" aria-label="合成音频波形" hidden></canvas>
+            <div id="wave-grid" class="wave-grid" aria-hidden="true"></div>
+            <output id="status" aria-live="polite">合成后的音频会显示在这里</output>
+          </div>
+          <audio id="result-audio" controls preload="metadata" aria-label="合成音频" hidden></audio>
+          <details id="log-box" hidden>
+            <summary>CLI 进度日志</summary>
+            <pre id="log" tabindex="0"></pre>
+          </details>
+        </section>
+
+        <div class="workspace">
+          <div class="main-column">
+            <section class="panel manuscript" aria-labelledby="text-label">
+              <div class="panel-heading">
+                <h2><label for="manuscript" id="text-label">合成文稿</label></h2>
+                <button class="text-button" id="insert-example" type="button">填入示例</button>
+              </div>
+              <textarea id="manuscript" name="text" placeholder="输入你想听到的文字…" maxlength="10000" spellcheck="false" required></textarea>
+              <div class="editor-tools">
+                <span id="text-count">0 / 10,000 字符</span>
+                <button id="clear-text" class="text-button" type="button" hidden>清空</button>
+              </div>
+              <div class="editor-action">
+                <button class="primary" id="generate" type="submit" disabled><span aria-hidden="true" class="triangle"></span>合成语音</button>
+                <label class="checkbox"><input id="play" type="checkbox">生成时用系统播放器分段播报</label>
+              </div>
+            </section>
+
+            <details class="panel parameters" id="parameters">
+              <summary>高级合成参数</summary>
+              <div id="parameter-groups" class="parameter-groups"></div>
+            </details>
+          </div>
+
+          <aside class="panel controls" aria-label="模型和音色设置">
+            <div class="model-setting">
+              <label for="model">模型</label>
+              <select id="model" required></select>
+              <p class="hint" id="model-hint" hidden></p>
+              <div class="resident-controls">
+                <label class="checkbox"><input id="resident" type="checkbox">常驻模型</label>
+                <button class="text-button" id="unload" type="button" hidden>释放模型</button>
+              </div>
+              <p id="resident-status" class="hint" hidden></p>
+            </div>
+            <fieldset>
+              <legend>参考音色</legend>
+              <div class="voice-filter">
+                <input id="voice-search" type="search" placeholder="搜索音色" aria-label="搜索音色">
+                <select id="voice-source" aria-label="音色来源">
+                  <option value="all">全部音色</option>
+                  <option value="built-in">内置</option>
+                  <option value="local">本机音库</option>
+                  <option value="cache">我的 NPZ</option>
+                </select>
+              </div>
+              <div id="voices" class="voices"></div>
+              <p id="selected-voice" class="hint"></p>
+              <label id="builtin-cache-label" class="checkbox" hidden>
+                <input id="builtin-cache" type="checkbox" checked>合成时使用内置 NPZ
+              </label>
+            </fieldset>
+            <div class="file-actions">
+              <label class="file-label" for="reference-file">上传音频或 NPZ</label>
+              <input type="file" id="reference-file" accept=".wav,.mp3,.flac,.m4a,.ogg,.aiff,.npz">
+              <button class="text-button" id="cache" type="button" disabled>预制此音色 NPZ</button>
+            </div>
+            <div id="emotion-field" class="model-setting emotion-setting" hidden>
+              <label for="emotion">情绪</label>
+              <select id="emotion"></select>
+              <div id="emotion-mix" class="parameter-grid" hidden></div>
+              <label id="emotion-audio-field" class="emotion-option" hidden>情绪参考音频
+                <select id="emotion-reference" aria-label="情绪参考音频"></select>
+                <input id="emotion-file" type="file" accept=".wav,.mp3,.flac,.m4a,.ogg,.aiff" aria-label="上传情绪参考音频">
+              </label>
+              <label id="emotion-text-field" class="emotion-option" hidden>情绪提示文本
+                <input id="emotion-text" type="text" maxlength="10000" placeholder="留空时读合成文稿">
+                <span id="qwen-hint" class="hint" hidden>请在启动时配置 --qwen-model。</span>
+              </label>
+            </div>
+          </aside>
+        </div>
+      </form>
+    </main>
+  </div>
+</body>
+</html>

@@ -65,28 +65,31 @@ An existing 2.0 speaker `.npz` skips the auxiliary reference-audio models.
 
 ### 2. Generate Speech (auto-detects version)
 
+The examples use the bundled female reference `mlx_indextts/webui_static/samples/温暖少女.mp3`. Set `-r`
+to the path of your own reference recording.
+
 ```bash
 # v1.5
 uv run mlx-indextts generate \
     -m models/mlx-indexTTS-1.5 \
-    -r reference.wav \
+    -r "mlx_indextts/webui_static/samples/温暖少女.mp3" \
     -t "你好，这是一个语音合成测试。" \
     -o output.wav
 
 # v2.0
 uv run mlx-indextts generate \
     -m models/mlx-indexTTS-2.0 \
-    -r reference.wav \
+    -r "mlx_indextts/webui_static/samples/温暖少女.mp3" \
     -t "你好，这是一个语音合成测试。" \
     -o output.wav
 
-# v2.0 with emotion control
+# v2.0 with calm delivery
 uv run mlx-indextts generate \
     -m models/mlx-indexTTS-2.0 \
-    -r reference.wav \
-    -t "今天真是太开心了！" \
+    -r "mlx_indextts/webui_static/samples/温暖少女.mp3" \
+    -t "风停以后，河面安静了下来。" \
     -o output.wav \
-    --emotion happy --emo-alpha 0.6
+    --emotion calm --emo-alpha 0.65
 ```
 
 ### 3. Pre-compute Speaker (Faster Inference)
@@ -97,13 +100,13 @@ Pre-compute speaker conditioning to skip audio preprocessing on subsequent gener
 # v1.5
 uv run mlx-indextts speaker \
     -m models/mlx-indexTTS-1.5 \
-    -r reference.wav \
+    -r "mlx_indextts/webui_static/samples/温暖少女.mp3" \
     -o speaker_v15.npz
 
 # v2.0
 uv run mlx-indextts speaker \
     -m models/mlx-indexTTS-2.0 \
-    -r reference.wav \
+    -r "mlx_indextts/webui_static/samples/温暖少女.mp3" \
     -o speaker_v20.npz
 
 # Use pre-computed speaker (much faster loading)
@@ -115,6 +118,65 @@ uv run mlx-indextts generate \
 ```
 
 **Note**: v1.5 and v2.0 speaker files are incompatible - each version requires its own .npz file.
+
+### Local WebUI
+
+Run from the repository root with your project's inference environment installed.
+
+```bash
+.venv/bin/python -m mlx_indextts.cli webui --resident
+```
+
+Open [the local speech studio](http://127.0.0.1:7860). You can also turn on
+**常驻模型** in the browser. The first task loads the model into a worker and
+subsequent tasks reuse it when the model, quantization, and load options match.
+The **释放模型** button releases that worker and its memory. With resident mode
+off, each task runs in its own CLI process.
+
+Use the audio library to search and preview the 39 bundled reference recordings
+or browse the audio in `ref_audios/`. Set `--references-dir` to point to a
+different local audio folder. The default is 温暖少女. For matching 2.5
+checkpoints, five bundled presets have speaker NPZ caches ready to use. You can
+prepare, download, reuse, and delete your own NPZ files from **我的 NPZ**. These
+files stay available after restarting the WebUI and are listed for the model
+used to prepare them.
+
+The studio uses the CLI for synthesis and speaker preparation. Open
+**高级合成参数** for temperature, Top-p, Top-k, repetition penalty, seed,
+segmentation, crossfade, speed, memory limit, GPT quantization, and logs. Models
+2.0 and 2.5 support named and mixed emotions, emotion strength, diffusion
+steps, and CFG. Model 2.5 also supports language, duration factor, separate
+emotion audio, and text-based emotion inference. To enable text-based emotion
+inference, install the `qwen` extra and start the UI with
+`--qwen-model /path/to/converted-qwen`.
+
+The server reads `models/` and writes under `test_outputs/webui/` by default.
+The launch flags `--models-dir`, `--output-dir`, and `--port` override
+those settings.
+
+### Single-line test commands
+
+Run each command from the repository root. The benchmarks use the same text,
+reference, seed, segment limit, and 200 ms interval. The 2.5 checkpoint is
+already quantized to 8-bit, and `-q 8` selects 8-bit GPT for the older models.
+
+```bash
+# Convert the IndexTTS 2.5 source weights to a separate 8-bit checkpoint
+.venv/bin/python -m mlx_indextts.cli convert --model-dir models/IndexTTS-2.5-source -o models/mlx-IndexTTS-2.5-q8-test --quantize 8 --dtype float16
+
+# Segment playback using the two bundled references
+.venv/bin/python -m mlx_indextts.cli generate -m models/mlx-IndexTTS-2.5-8bit -r "mlx_indextts/webui_static/samples/温暖少女.mp3" -t "清晨下过一阵小雨。石板路还湿着。我们沿着河边慢慢往前走。远处传来几声鸟叫。" --language zh --seed 42 --emotion calm --duration-factor 1.12 --max-text-tokens 16 --interval-silence 250 --play -o output-girl.wav
+.venv/bin/python -m mlx_indextts.cli generate -m models/mlx-IndexTTS-2.5-8bit -r mlx_indextts/webui_static/samples/voice_01.wav -t "清晨下过一阵小雨。石板路还湿着。我们沿着河边慢慢往前走。远处传来几声鸟叫。" --language zh --seed 42 --emotion calm --duration-factor 1.12 --max-text-tokens 16 --interval-silence 250 --play -o output-voice01.wav
+
+# Save and reuse an NPZ speaker cache
+.venv/bin/python -m mlx_indextts.cli speaker -m models/mlx-IndexTTS-2.5-8bit -r "mlx_indextts/webui_static/samples/温暖少女.mp3" -o speaker-v25.npz
+.venv/bin/python -m mlx_indextts.cli generate -m models/mlx-IndexTTS-2.5-8bit -r speaker-v25.npz -t "清晨下过一阵小雨。石板路还湿着。" --language zh --seed 42 -o output-npz.wav
+
+# Benchmarks for 2.5, 2.0 q8, and all three MLX versions
+.venv/bin/python scripts/test_benchmark.py --v25-only --language zh --seed 42 --max-text-tokens 96 --interval-silence 200 -r "mlx_indextts/webui_static/samples/温暖少女.mp3" -t "清晨下过一阵小雨。石板路还湿着。我们沿着河边慢慢往前走。远处传来几声鸟叫。" -o test_outputs/bench-v25
+.venv/bin/python scripts/test_benchmark.py --v20-only --mlx-only -q 8 --seed 42 --max-text-tokens 96 --interval-silence 200 -r "mlx_indextts/webui_static/samples/温暖少女.mp3" -t "清晨下过一阵小雨。石板路还湿着。我们沿着河边慢慢往前走。远处传来几声鸟叫。" -o test_outputs/bench-v20-q8
+.venv/bin/python scripts/test_benchmark.py --v25 --mlx-only -q 8 --language zh --seed 42 --max-text-tokens 96 --interval-silence 200 -r "mlx_indextts/webui_static/samples/温暖少女.mp3" -t "清晨下过一阵小雨。石板路还湿着。我们沿着河边慢慢往前走。远处传来几声鸟叫。" -o test_outputs/bench-all-q8
+```
 
 ### IndexTTS 2.5
 
@@ -131,8 +193,10 @@ uv run --extra v25 mlx-indextts convert \
     --model-dir models/IndexTTS-2.5-source \
     -o models/mlx-IndexTTS-2.5-8bit --quantize 8
 uv run --extra v25 mlx-indextts generate \
-    -m models/mlx-IndexTTS-2.5-8bit -r reference.wav \
-    --language zh -t "你好，欢迎使用语音合成。" -o output.wav
+    -m models/mlx-IndexTTS-2.5-8bit -r "mlx_indextts/webui_static/samples/温暖少女.mp3" \
+    --language zh --emotion calm --emo-alpha 0.65 --cfg-rate 0.65 --duration-factor 1.12 --seed 42 \
+    --max-text-tokens 55 -t "雨停了，窗外安静下来。我们沿着河边慢慢走，风吹过树叶，带来一点清凉。" \
+    -o output.wav
 ```
 
 Use `--language auto` (the default) or select `zh`, `en`, `ja`, `es`, or
@@ -156,7 +220,7 @@ The upstream weights are distributed under their own model license. See the
 from mlx_indextts.generate import IndexTTS
 
 tts = IndexTTS.load_model("models/mlx-indexTTS-1.5")
-audio = tts.generate(text="你好", ref_audio="reference.wav")
+audio = tts.generate(text="你好", ref_audio="mlx_indextts/webui_static/samples/温暖少女.mp3")
 tts.save_audio(audio, "output.wav")
 
 # v2.0
@@ -165,10 +229,10 @@ from mlx_indextts.generate_v2 import IndexTTSv2
 tts = IndexTTSv2("models/mlx-indexTTS-2.0")
 audio = tts.generate(
     text="你好",
-    reference_audio="reference.wav",
+    reference_audio="mlx_indextts/webui_static/samples/温暖少女.mp3",
     output_path="output.wav",
-    emotion="happy",
-    emo_alpha=0.6,
+    emotion="calm",
+    emo_alpha=0.65,
 )
 ```
 
@@ -179,7 +243,7 @@ mlx-indextts generate [OPTIONS]
 
 Required:
   -m, --model        Model directory
-  -r, --ref-audio    Reference audio (.wav or .npz)
+  -r, --ref-audio    Reference recording or speaker cache (.npz)
   -t, --text         Text to synthesize
   -o, --output       Output file
 

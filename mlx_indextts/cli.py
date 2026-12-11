@@ -112,15 +112,27 @@ def _print_progress(message: str) -> None:
     print(message, flush=True)
 
 
-def generate_command(args):
+def load_engine(version, model, options, progress):
+    """Load an inference engine with the same options for CLI and resident jobs."""
+    options = dict(options)
+    if version == "1.5":
+        from mlx_indextts.generate import IndexTTS
+
+        return IndexTTS.load_model(model, load_progress=progress, **options)
+    if version == "2.5":
+        options["load_progress"] = progress
+    return _v2_engine(version)(model_dir=model, **options)
+
+
+def generate_command(args, load_model=load_engine):
     """Handle synthesis with optional segment playback and quiet output."""
     if args.quiet:
         with open(os.devnull, "w") as sink, redirect_stdout(sink):
-            return _generate(args, None)
-    return _generate(args, _print_progress)
+            return _generate(args, None, load_model)
+    return _generate(args, _print_progress, load_model)
 
 
-def _generate(args, progress):
+def _generate(args, progress, load_model):
     model_dir = Path(args.model)
     version = detect_mlx_version(model_dir)
 
@@ -182,19 +194,10 @@ def _generate(args, progress):
         progress(f"Loading IndexTTS {version} from {args.model}")
     started = time.perf_counter()
     model_options = {"memory_limit_gb": memory_limit, "quantize_bits": quantize_bits}
-    if version == "2.5":
-        if args.qwen_model:
-            model_options["qwen_model_path"] = args.qwen_model
-        model_options["load_progress"] = progress
-    if version == "1.5":
-        from mlx_indextts.generate import IndexTTS
-
-        tts = IndexTTS.load_model(args.model, load_progress=progress, **model_options)
-        sample_rate = tts.sample_rate
-    else:
-        tts = _v2_engine(version)(model_dir=args.model, **model_options)
-        sample_rate = 22050
-
+    if version == "2.5" and args.qwen_model:
+        model_options["qwen_model_path"] = args.qwen_model
+    tts = load_model(version, args.model, model_options, progress)
+    sample_rate = tts.sample_rate if version == "1.5" else 22050
     if progress:
         progress(f"IndexTTS {version} loaded in {time.perf_counter() - started:.2f}s")
         progress("Preparing reference audio and text")
@@ -248,35 +251,19 @@ def _generate(args, progress):
             progress(f"Audio saved to {args.output}")
 
 
-def speaker_command(args):
+def speaker_command(args, load_model=load_engine):
     """Handle the speaker command - save pre-computed speaker conditioning."""
-    import time
-
     model_dir = Path(args.model)
     version = detect_mlx_version(model_dir)
-
     print(f"Using IndexTTS {version}")
     print(f"Loading model from {args.model}...")
-
-    if version in {"2.0", "2.5"}:
-        model_options = {} if args.memory_limit is None else {"memory_limit_gb": args.memory_limit}
-        tts = _v2_engine(version)(model_dir=args.model, **model_options)
-
-        print(f"Computing speaker conditioning from {args.ref_audio}...")
-        start = time.perf_counter()
-        tts.save_speaker(args.ref_audio, args.output)
-        elapsed = time.perf_counter() - start
-        print(f"Speaker saved to {args.output} ({elapsed:.2f}s)")
-    else:
-        from mlx_indextts.generate import IndexTTS
-
-        tts = IndexTTS.load_model(args.model, memory_limit_gb=args.memory_limit)
-
-        print(f"Computing speaker conditioning from {args.ref_audio}...")
-        start = time.perf_counter()
-        tts.save_speaker(args.ref_audio, args.output)
-        elapsed = time.perf_counter() - start
-        print(f"Speaker saved to {args.output} ({elapsed:.2f}s)")
+    options = {"memory_limit_gb": args.memory_limit} if version == "1.5" or args.memory_limit is not None else {}
+    tts = load_model(version, args.model, options, None)
+    print(f"Computing speaker conditioning from {args.ref_audio}...")
+    start = time.perf_counter()
+    tts.save_speaker(args.ref_audio, args.output)
+    elapsed = time.perf_counter() - start
+    print(f"Speaker saved to {args.output} ({elapsed:.2f}s)")
 
 
 def _parse_speed(value: str) -> float:
@@ -286,7 +273,7 @@ def _parse_speed(value: str) -> float:
         raise argparse.ArgumentTypeError("speed must be a number between 0.5 and 2.0") from exc
 
 
-def main():
+def main(argv=None, *, load_model=None):
     """Main entry point for CLI."""
     parser = argparse.ArgumentParser(
         prog="mlx-indextts",
@@ -519,15 +506,28 @@ def main():
     )
     speaker_parser.set_defaults(func=speaker_command)
 
+    from mlx_indextts.webui import webui_command
+
+    webui_parser = subparsers.add_parser("webui", help="Serve the local speech generation WebUI")
+    webui_parser.add_argument("--models-dir", type=Path, default=Path("models"), help="Directory containing converted models")
+    webui_parser.add_argument("--output-dir", type=Path, default=Path("test_outputs/webui"), help="Directory for generated WAV and NPZ files")
+    webui_parser.add_argument("--port", type=int, default=7860, help="Local port (default: 7860)")
+    webui_parser.add_argument("--references-dir", type=Path, default=Path("ref_audios"), help="Additional local audio presets")
+    webui_parser.add_argument("--qwen-model", type=Path, help="Converted Qwen weights for text emotion")
+    webui_parser.add_argument("--resident", action="store_true", help="Keep the current model loaded between jobs by default")
+    webui_parser.set_defaults(func=webui_command)
+
     # Parse arguments
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     if args.command is None:
         parser.print_help()
         sys.exit(1)
 
     # Execute command
-    args.func(args)
+    if load_model is not None and args.command in {"generate", "speaker"}:
+        return args.func(args, load_model)
+    return args.func(args)
 
 
 if __name__ == "__main__":
