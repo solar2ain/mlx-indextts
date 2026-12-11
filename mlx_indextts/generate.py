@@ -3,13 +3,13 @@
 import time
 import warnings
 from pathlib import Path
-from typing import Generator, List, Optional, Union
+from typing import Callable, Generator, List, Optional, Union
 
 import mlx.core as mx
 import numpy as np
 import soundfile as sf
 
-from mlx_indextts.audio import time_stretch_wsola
+from mlx_indextts.audio import LiveAudio, pcm16_v15, time_stretch_wsola
 from mlx_indextts.generation_options import validate_speed
 from mlx_indextts.config import IndexTTSConfig
 from mlx_indextts.mel import MelSpectrogramExtractor
@@ -202,6 +202,7 @@ class IndexTTS:
         model_dir: Union[str, Path],
         memory_limit_gb: float = 8.0,
         quantize_bits: Optional[int] = None,
+        load_progress: Callable[[str], None] | None = None,
     ) -> "IndexTTS":
         """Load model from directory.
 
@@ -222,6 +223,9 @@ class IndexTTS:
         from mlx_indextts.convert import load_mlx_model
 
         model_dir = Path(model_dir)
+
+        if load_progress:
+            load_progress("Reading GPT and BigVGAN weights")
 
         # Load config and weights (returns quantize_bits from saved model)
         config, gpt_weights, bigvgan_weights, saved_quantize_bits = load_mlx_model(model_dir)
@@ -248,6 +252,9 @@ class IndexTTS:
         # Set to eval mode for inference (critical for BatchNorm)
         gpt = gpt.eval()
         bigvgan = bigvgan.eval()
+
+        if load_progress:
+            load_progress("GPT and BigVGAN ready. Loading tokenizer")
 
         # Load tokenizer
         tokenizer_path = model_dir / "tokenizer.model"
@@ -364,6 +371,8 @@ class IndexTTS:
         verbose: bool = False,
         segment_overlap_ms: int = 50,
         speed: float = 1.0,
+        on_audio: Callable[[np.ndarray], None] | None = None,
+        progress: Callable[[str], None] | None = None,
     ) -> mx.array:
         """Generate speech from text.
 
@@ -410,6 +419,7 @@ class IndexTTS:
                     print(f"  Segment {i+1}: {len(seg)} tokens")
 
         # Generate audio for each segment
+        live = LiveAudio(on_audio, self.sample_rate, interval_silence, segment_overlap_ms, speed) if on_audio else None
         all_audio = []
         total_mel_tokens = 0
         total_gpt_time = 0.0
@@ -424,7 +434,9 @@ class IndexTTS:
             silence = None
 
         for seg_idx, segment_tokens in enumerate(segments):
-            if verbose and len(segments) > 1:
+            if progress:
+                progress(f"Generating segment {seg_idx + 1}/{len(segments)}")
+            elif verbose and len(segments) > 1:
                 print(f"Processing segment {seg_idx + 1}/{len(segments)}...")
 
             # Convert tokens to IDs
@@ -525,18 +537,25 @@ class IndexTTS:
             bigvgan_end = time.perf_counter()
             total_bigvgan_time += bigvgan_end - bigvgan_start
 
+            if progress:
+                progress(f"Segment {seg_idx + 1}/{len(segments)} ready")
+            if live is not None:
+                live.add(audio)
+                continue
             all_audio.append(audio)
 
             # Add silence between segments (not after the last one)
             if silence is not None and seg_idx < len(segments) - 1:
                 all_audio.append(silence)
 
-        if len(all_audio) == 0:
+        if not all_audio and live is None:
             raise RuntimeError("No audio generated")
 
         # Concatenate all segments (same logic as v2)
         # Note: silence segments (if any) are not crossfaded
-        if len(all_audio) == 1:
+        if live is not None:
+            final_audio = mx.array(live.finish())
+        elif len(all_audio) == 1:
             final_audio = all_audio[0]
         elif segment_overlap_ms > 0 and silence is None:
             # Apply crossfade when no silence insertion
@@ -560,7 +579,7 @@ class IndexTTS:
             print(f"  BigVGAN: {total_bigvgan_time:.2f}s")
 
         # Apply speed control via WSOLA time-stretch (no pitch change)
-        if speed != 1.0:
+        if speed != 1.0 and live is None:
             audio_np = np.array(final_audio)
             audio_np = time_stretch_wsola(audio_np, rate=speed, sample_rate=self.sample_rate)
             final_audio = mx.array(audio_np)
@@ -603,14 +622,7 @@ class IndexTTS:
             audio: Audio tensor
             output_path: Output file path
         """
-        # Convert to numpy
-        audio_np = np.array(audio)
-
-        # Scale to int16 range
-        audio_np = (audio_np * 32767).astype(np.int16)
-
-        # Save
-        sf.write(str(output_path), audio_np, self.sample_rate)
+        sf.write(str(output_path), pcm16_v15(np.asarray(audio)), self.sample_rate)
 
     def infer(
         self,

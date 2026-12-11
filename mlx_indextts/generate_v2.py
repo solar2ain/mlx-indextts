@@ -15,7 +15,7 @@ import sys
 import time
 import warnings
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple, Union
+from typing import Callable, Dict, List, Optional, Tuple, Union
 
 import numpy as np
 
@@ -29,7 +29,8 @@ import mlx.nn as nn
 
 from omegaconf import OmegaConf
 
-from mlx_indextts.generate import compress_silence, crossfade_segments, time_stretch_wsola
+from mlx_indextts.audio import LiveAudio, time_stretch_wsola
+from mlx_indextts.generate import compress_silence, crossfade_segments
 from mlx_indextts.generation_options import validate_speed
 from mlx_indextts.model_assets import resolve_model_asset, resolve_w2v_bert
 
@@ -713,6 +714,8 @@ class IndexTTSv2:
         verbose: bool = False,
         segment_overlap_ms: int = 50,
         speed: float = 1.0,
+        on_audio: Callable[[np.ndarray], None] | None = None,
+        progress: Callable[[str], None] | None = None,
     ) -> np.ndarray:
         """Generate speech from text.
 
@@ -829,6 +832,7 @@ class IndexTTSv2:
         style = mx.array(style_pt.cpu().numpy())
 
         # 4. Generate audio for each segment
+        live = LiveAudio(on_audio, sample_rate, interval_silence, segment_overlap_ms, speed) if on_audio else None
         all_audio = []
         total_gpt_gen_time = 0
         total_s2mel_time = 0
@@ -843,7 +847,9 @@ class IndexTTSv2:
             silence = None
 
         for seg_idx, segment_tokens in enumerate(segments):
-            if verbose and len(segments) > 1:
+            if progress:
+                progress(f"Generating segment {seg_idx + 1}/{len(segments)}")
+            elif verbose and len(segments) > 1:
                 print(f"Processing segment {seg_idx + 1}/{len(segments)}...")
 
             # Convert tokens to IDs
@@ -984,18 +990,25 @@ class IndexTTSv2:
             if peak > 1.0:
                 segment_audio = segment_audio / max(peak, 1e-6)
             segment_audio = np.clip(segment_audio, -0.99, 0.99)
+            if progress:
+                progress(f"Segment {seg_idx + 1}/{len(segments)} ready")
+            if live is not None:
+                live.add(segment_audio)
+                continue
             all_audio.append(segment_audio)
 
             # Add silence between segments (not after the last one)
             if silence is not None and seg_idx < len(segments) - 1:
                 all_audio.append(silence)
 
-        if len(all_audio) == 0:
+        if not all_audio and live is None:
             raise RuntimeError("No audio generated")
 
         # Concatenate all segments with crossfade for smooth transitions
         # Note: silence segments (if any) are not crossfaded
-        if len(all_audio) == 1:
+        if live is not None:
+            audio = live.finish()
+        elif len(all_audio) == 1:
             audio = all_audio[0]
         elif segment_overlap_ms > 0 and silence is None:
             # Apply crossfade when no silence insertion
@@ -1007,7 +1020,7 @@ class IndexTTSv2:
             audio = np.concatenate(all_audio)
 
         # Apply speed control via WSOLA time-stretch (no pitch change)
-        if speed != 1.0:
+        if speed != 1.0 and live is None:
             audio = time_stretch_wsola(audio, rate=speed, sample_rate=sample_rate)
             if verbose:
                 print(f"Speed: {speed:.2f}x")

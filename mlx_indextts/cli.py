@@ -1,7 +1,10 @@
 """Command-line interface for MLX-IndexTTS."""
 
 import argparse
+from contextlib import nullcontext, redirect_stdout
+import os
 import sys
+import time
 from pathlib import Path
 
 from mlx_indextts.generation_options import validate_speed
@@ -105,10 +108,19 @@ def _v2_engine(version: str):
     return IndexTTSv2
 
 
-def generate_command(args):
-    """Handle the generate command (auto-detect version)."""
-    import subprocess
+def _print_progress(message: str) -> None:
+    print(message, flush=True)
 
+
+def generate_command(args):
+    """Handle synthesis with optional segment playback and quiet output."""
+    if args.quiet:
+        with open(os.devnull, "w") as sink, redirect_stdout(sink):
+            return _generate(args, None)
+    return _generate(args, _print_progress)
+
+
+def _generate(args, progress):
     model_dir = Path(args.model)
     version = detect_mlx_version(model_dir)
 
@@ -124,8 +136,8 @@ def generate_command(args):
         v2_only_params.append('--cfg-rate')
 
     if version == "1.5" and v2_only_params:
-        print(f"Error: Parameters {v2_only_params} are available for IndexTTS 2.0 and 2.5 models.")
-        print("Detected model version: 1.5")
+        print(f"Error: Parameters {v2_only_params} are available for IndexTTS 2.0 and 2.5 models.", file=sys.stderr)
+        print("Detected model version: 1.5", file=sys.stderr)
         sys.exit(1)
 
     if version != "2.5" and (
@@ -166,88 +178,74 @@ def generate_command(args):
         else:
             quantize_bits = int(args.quantize)
 
-    print(f"Using IndexTTS {version}")
-
-    if version in {"2.0", "2.5"}:
-        engine_class = _v2_engine(version)
-        model_options = {}
-        generation_options = {}
-        if version == "2.5":
-            if args.qwen_model:
-                model_options["qwen_model_path"] = args.qwen_model
-            generation_options = {
-                "language": args.language,
-                "emotion_reference_audio": args.emotion_reference_audio,
-                "use_emo_text": args.emo_text is not None,
-                "emo_text": args.emo_text,
-                "duration_factor": args.duration_factor,
-            }
-        tts = engine_class(
-            model_dir=args.model,
-            memory_limit_gb=memory_limit,
-            quantize_bits=quantize_bits,
-            **model_options,
-        )
-
-        tts.generate(
-            text=args.text,
-            reference_audio=args.ref_audio,
-            output_path=args.output,
-            max_mel_tokens=max_tokens,
-            max_text_tokens_per_segment=max_text_tokens,
-            interval_silence=getattr(args, 'interval_silence', 200),
-            temperature=temperature,
-            top_k=args.top_k,
-            top_p=args.top_p,
-            repetition_penalty=getattr(args, 'repetition_penalty', 10.0),
-            diffusion_steps=getattr(args, 'diffusion_steps', 25),
-            cfg_rate=getattr(args, 'cfg_rate', 0.7),
-            emotion=getattr(args, 'emotion', None),
-            emo_alpha=getattr(args, 'emo_alpha', 0.6),
-            seed=getattr(args, 'seed', None),
-            verbose=args.verbose,
-            segment_overlap_ms=getattr(args, 'segment_overlap', 50),
-            speed=args.speed,
-            **generation_options,
-        )
-    else:
+    if progress:
+        progress(f"Loading IndexTTS {version} from {args.model}")
+    started = time.perf_counter()
+    model_options = {"memory_limit_gb": memory_limit, "quantize_bits": quantize_bits}
+    if version == "2.5":
+        if args.qwen_model:
+            model_options["qwen_model_path"] = args.qwen_model
+        model_options["load_progress"] = progress
+    if version == "1.5":
         from mlx_indextts.generate import IndexTTS
 
-        tts = IndexTTS.load_model(
-            args.model,
-            memory_limit_gb=memory_limit,
-            quantize_bits=quantize_bits,
-        )
+        tts = IndexTTS.load_model(args.model, load_progress=progress, **model_options)
+        sample_rate = tts.sample_rate
+    else:
+        tts = _v2_engine(version)(model_dir=args.model, **model_options)
+        sample_rate = 22050
 
-        print(f"Generating speech for: {args.text[:50]}...")
-        audio = tts.generate(
-            text=args.text,
-            ref_audio=args.ref_audio,
-            max_mel_tokens=max_tokens,
-            max_text_tokens_per_segment=max_text_tokens,
-            interval_silence=getattr(args, 'interval_silence', 200),
-            temperature=temperature,
-            top_k=args.top_k,
-            top_p=args.top_p,
-            repetition_penalty=getattr(args, 'repetition_penalty', 10.0),
-            seed=getattr(args, 'seed', None),
-            verbose=args.verbose,
-            segment_overlap_ms=getattr(args, 'segment_overlap', 50),
-            speed=getattr(args, 'speed', 1.0),
-        )
+    if progress:
+        progress(f"IndexTTS {version} loaded in {time.perf_counter() - started:.2f}s")
+        progress("Preparing reference audio and text")
 
-        tts.save_audio(audio, args.output)
-
-    print(f"Audio saved to {args.output}")
-
-    # Play audio if requested
+    player_context = nullcontext(None)
     if args.play:
-        if sys.platform == "darwin":
-            subprocess.run(["afplay", args.output])
-        elif sys.platform == "linux":
-            subprocess.run(["aplay", args.output])
+        from mlx_indextts.playback import SegmentPlayer
+
+        player_context = SegmentPlayer(sample_rate)
+
+    with player_context as player:
+        options = {
+            "max_mel_tokens": max_tokens,
+            "max_text_tokens_per_segment": max_text_tokens,
+            "interval_silence": args.interval_silence,
+            "temperature": temperature,
+            "top_k": args.top_k,
+            "top_p": args.top_p,
+            "repetition_penalty": args.repetition_penalty,
+            "seed": args.seed,
+            "verbose": args.verbose,
+            "segment_overlap_ms": args.segment_overlap,
+            "speed": args.speed,
+            "progress": progress,
+            "on_audio": player.submit if player else None,
+        }
+        if version == "1.5":
+            if player:
+                from mlx_indextts.audio import pcm16_v15
+
+                options["on_audio"] = lambda waveform: player.submit(pcm16_v15(waveform))
+            audio = tts.generate(text=args.text, ref_audio=args.ref_audio, **options)
+            tts.save_audio(audio, args.output)
         else:
-            print("Auto-play not supported on this platform")
+            options.update({
+                "diffusion_steps": args.diffusion_steps,
+                "cfg_rate": args.cfg_rate,
+                "emotion": args.emotion,
+                "emo_alpha": args.emo_alpha,
+            })
+            if version == "2.5":
+                options.update({
+                    "language": args.language,
+                    "emotion_reference_audio": args.emotion_reference_audio,
+                    "use_emo_text": args.emo_text is not None,
+                    "emo_text": args.emo_text,
+                    "duration_factor": args.duration_factor,
+                })
+            tts.generate(text=args.text, reference_audio=args.ref_audio, output_path=args.output, **options)
+        if progress:
+            progress(f"Audio saved to {args.output}")
 
 
 def speaker_command(args):
@@ -410,17 +408,19 @@ def main():
         default=None,
         help="Random seed for reproducible generation",
     )
-    generate_parser.add_argument(
+    logging_options = generate_parser.add_mutually_exclusive_group()
+    logging_options.add_argument(
         "--verbose",
         "-v",
         action="store_true",
-        help="Print verbose output",
+        help="Print detailed timing and generation diagnostics",
     )
+    logging_options.add_argument("--quiet", action="store_true", help="Suppress model and generation progress")
     generate_parser.add_argument(
         "--play",
         "-p",
         action="store_true",
-        help="Play audio after generation (macOS/Linux)",
+        help="Play each completed segment while generating (macOS/Linux)",
     )
     generate_parser.add_argument(
         "--memory-limit",
