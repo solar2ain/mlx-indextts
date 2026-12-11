@@ -2,6 +2,7 @@
 
 from math import isfinite
 
+from mlx_indextts.generation_options import PADDING_MODES
 from mlx_indextts.model_version import V25_LANGUAGES
 from mlx_indextts.qwen_emotion import EMOTION_ORDER
 
@@ -11,7 +12,7 @@ GROUPS = {
     "sampling": "GPT 采样",
     "runtime": "模型和日志",
     "acoustics": "声学生成",
-    "v25": "2.5 语言和时长",
+    "v25": "语言和时长（2.5 only）",
 }
 
 # Key, label, group, minimum, integer, CLI default, optional maximum.
@@ -34,6 +35,7 @@ NUMBERS = (
 )
 CHOICES = {
     "quantize": ("GPT 量化", "runtime", ("fp32", "8", "4"), "fp32"),
+    "padding": ("填充模式", "runtime", PADDING_MODES, "mlx"),
     "language": ("合成语言", "v25", ("auto", *V25_LANGUAGES), "auto"),
     "logs": ("CLI 日志", "runtime", ("verbose", "normal", "quiet"), "verbose"),
 }

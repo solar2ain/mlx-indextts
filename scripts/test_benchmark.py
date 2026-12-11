@@ -34,7 +34,7 @@ SHORT_TEXT = "这是一个简短的测试文本，用于快速验证量化效果
 # Paths
 MLX_PROJECT = Path(__file__).resolve().parent.parent
 PYTORCH_PROJECT = Path.home() / "Projects/index-tts"
-REF_AUDIO = MLX_PROJECT / "ref_audios/voice_01.wav"
+REF_AUDIO = MLX_PROJECT / "mlx_indextts/webui_static/samples/voice_01.wav"
 OUTPUT_DIR = MLX_PROJECT / "test_benchmark"
 MODEL_V15 = MLX_PROJECT / "models/mlx-indexTTS-1.5"
 MODEL_V20 = MLX_PROJECT / "models/mlx-indexTTS-2.0"
@@ -102,7 +102,7 @@ def parse_mlx_output(output: str, result: TestResult):
         result.rtf = float(m.group(3))
 
     # Peak memory: 1234.5 MB
-    m = re.search(r'Peak memory: ([\d.]+)\s*MB', output)
+    m = re.search(r'Peak memory: ([\d.]+)\s*M(?:i)?B', output)
     if m:
         result.peak_memory_mb = float(m.group(1))
 
@@ -166,6 +166,7 @@ def run_mlx(
     seed: int | None = None,
     max_text_tokens: int = 120,
     interval_silence: int = 200,
+    padding: str = "mlx",
 ) -> TestResult:
     """Run the selected MLX inference CLI and parse its synthesis-only timing."""
     result = TestResult(name=f"MLX v{version}", output_file=output)
@@ -179,12 +180,13 @@ def run_mlx(
         if emotion:
             result.name += f" {emotion}"
         reference = REF_AUDIO
-        if version != "1.5" and use_speaker_cache and reference.suffix.lower() != ".npz":
+        if use_speaker_cache and reference.suffix.lower() != ".npz":
             reference = ensure_speaker_cache(reference, model_dir, version)
         cmd = [
             sys.executable, "-m", "mlx_indextts.cli", "generate",
             "-m", str(model_dir), "-r", str(reference), "-t", text, "-o", output, "-v",
             "--max-text-tokens", str(max_text_tokens), "--interval-silence", str(interval_silence),
+            "--padding", padding,
         ]
         if quantize and saved_bits is None:
             cmd.extend(["--quantize", quantize])
@@ -339,13 +341,15 @@ def ensure_speaker_cache(ref_audio: Path, model_dir: Path, version: str) -> Path
     cache_path = OUTPUT_DIR / f"spk_v{version.replace('.', '')}_{digest}.npz"
     deps = [
         ref_audio,
+        model_dir / "config.json",
         model_dir / "config.yaml",
         model_dir / "model_manifest.json",
+        model_dir / "gpt.safetensors",
         model_dir / "s2mel.safetensors",
-        MLX_PROJECT / "mlx_indextts/generate_v2.py",
+        model_dir / "codec.safetensors",
     ]
-    if version == "2.5":
-        deps.append(MLX_PROJECT / "mlx_indextts/generate_v25.py")
+    engine_files = {"1.5": ("generate.py",), "2.0": ("generate_v2.py",), "2.5": ("generate_v2.py", "generate_v25.py")}
+    deps.extend(MLX_PROJECT / "mlx_indextts" / filename for filename in engine_files[version])
     if cache_path.is_file() and all(
         cache_path.stat().st_mtime_ns >= p.stat().st_mtime_ns for p in deps if p.is_file()
     ):
@@ -445,7 +449,7 @@ def print_quantize_summary(results: List[TestResult]):
         gpt = f"{r.gpt_time:.2f}s" if r.gpt_time else "-"
         memory = f"{r.peak_memory_mb:.0f}MB" if r.peak_memory_mb else "-"
 
-        print(f"{r.name:<18} {status:<8} {audio:<8} {load:<8} {total:<10} {rtf:<8} {gpt:<10} {memory:<12}")
+        print(f"{r.name:<25} {status:<8} {audio:<8} {load:<8} {total:<10} {rtf:<8} {peak:<9} {gpt:<10} {memory:<12}")
 
     print("-" * 90)
 
@@ -473,7 +477,7 @@ def print_summary(results: List[TestResult]):
     print(f"{'='*90}")
 
     # Header
-    print(f"{'Name':<18} {'Status':<8} {'Audio':<8} {'Load':<8} {'Synthesis':<10} {'RTF':<8} {'GPT':<10} {'S2Mel':<10} {'BigVGAN':<10}")
+    print(f"{'Name':<25} {'Status':<8} {'Audio':<8} {'Load':<8} {'Synthesis':<10} {'RTF':<8} {'Peak GiB':<9} {'GPT':<10} {'S2Mel':<10} {'BigVGAN':<10}")
     print("-" * 90)
 
     for r in results:
@@ -482,11 +486,12 @@ def print_summary(results: List[TestResult]):
         load = f"{r.load_time:.2f}s" if r.load_time else "-"
         total = f"{r.total_time:.2f}s" if r.total_time else "-"
         rtf = f"{r.rtf:.3f}" if r.rtf else "-"
+        peak = f"{r.peak_memory_mb / 1024:.2f}" if r.peak_memory_mb else "-"
         gpt = f"{r.gpt_time:.1f}s" if r.gpt_time else "-"
         s2mel = f"{r.s2mel_time:.1f}s" if r.s2mel_time else "-"
         bigvgan = f"{r.bigvgan_time:.1f}s" if r.bigvgan_time else "-"
 
-        print(f"{r.name:<18} {status:<8} {audio:<8} {load:<8} {total:<10} {rtf:<8} {gpt:<10} {s2mel:<10} {bigvgan:<10}")
+        print(f"{r.name:<25} {status:<8} {audio:<8} {load:<8} {total:<10} {rtf:<8} {peak:<9} {gpt:<10} {s2mel:<10} {bigvgan:<10}")
 
     print("-" * 90)
 
@@ -527,7 +532,9 @@ def main():
     parser.add_argument("-r", "--ref-audio", type=Path, help="Custom reference audio file")
     parser.add_argument("-o", "--output-dir", type=Path, help="Output directory (default: test_benchmark/)")
     parser.add_argument("--emo-alpha", type=float, default=1.0, help="Emotion intensity (0.0-1.0)")
-    parser.add_argument("--no-speaker-cache", action="store_true", help="Use raw audio for MLX 2.x")
+    parser.add_argument("--no-speaker-cache", action="store_true", help="Use raw reference audio for MLX")
+    parser.add_argument("--padding", choices=("mlx", "numpy", "both"), default="mlx",
+                        help="MLX padding backend, or compare both with the same model and seed")
     parser.add_argument("--speed", type=float, default=1.0, help="Playback speed (0.5-2.0)")
     parser.add_argument("--seed", type=int, help="Fixed MLX random seed")
     parser.add_argument("--max-text-tokens", type=int, default=120, help="Maximum text tokens per MLX segment")
@@ -536,6 +543,12 @@ def main():
 
     if args.pytorch_only and (args.v25 or args.v25_only or args.speed_test or args.quantize_test):
         parser.error("2.5, speed and quantization benchmarks require MLX")
+    if args.pytorch_only and args.padding != "mlx":
+        parser.error("--padding is only available with MLX")
+    if args.padding == "both" and (args.quantize_test or args.emotion_test or args.speed_test):
+        parser.error("--padding both requires the standard synthesis benchmark")
+    if args.padding == "both" and args.seed is None:
+        args.seed = 42
     if not 0.5 <= args.speed <= 2.0:
         parser.error("--speed must be between 0.5 and 2.0")
     if args.max_text_tokens < 1 or args.interval_silence < 0:
@@ -565,6 +578,7 @@ def main():
             run_mlx, version=v, model_dir=model_dirs[v],
             use_speaker_cache=not args.no_speaker_cache, language=args.language,
             seed=args.seed, max_text_tokens=args.max_text_tokens, interval_silence=args.interval_silence,
+            padding=args.padding if args.padding != "both" else "mlx",
         )
         for v in requested if not args.pytorch_only
     }
@@ -599,11 +613,18 @@ def main():
         for backend_name, engines in (("mlx", mlx_runners), ("pytorch", pytorch_runners)):
             for v, run in engines.items():
                 for language, text, suffix in cases:
-                    output = str(OUTPUT_DIR / f"bench_{backend_name}_v{v.replace('.', '')}{suffix}.wav")
-                    if backend_name == "mlx":
-                        results.append(run(text, output, quantize=args.quantize, speed=args.speed, language=language))
-                    else:
-                        results.append(run(text, output))
+                    stem = f"bench_{backend_name}_v{v.replace('.', '')}{suffix}"
+                    if backend_name == "pytorch":
+                        results.append(run(text, str(OUTPUT_DIR / f"{stem}.wav")))
+                        continue
+                    padding_modes = ("mlx", "numpy") if args.padding == "both" else (args.padding,)
+                    for padding in padding_modes:
+                        tag = f"_{padding}" if args.padding == "both" else ""
+                        output = str(OUTPUT_DIR / f"{stem}{tag}.wav")
+                        result = run(text, output, quantize=args.quantize, speed=args.speed, language=language, padding=padding)
+                        if args.padding == "both":
+                            result.name += f" ({padding})"
+                        results.append(result)
         print_summary(results)
     return 0 if results and all(r.success for r in results) else 1
 

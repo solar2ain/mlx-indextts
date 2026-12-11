@@ -5,6 +5,8 @@ import mlx.core as mx
 import mlx.nn as nn
 import numpy as np
 
+from mlx_indextts.models.padding import pad_time
+
 
 def kaiser_sinc_filter1d(cutoff: float, half_width: float, kernel_size: int) -> np.ndarray:
     """Create Kaiser-windowed sinc filter (matching PyTorch implementation).
@@ -147,7 +149,7 @@ class UpSample1d(nn.Module):
         """
         batch, channels, length = x.shape
 
-        x_padded = mx.pad(x, ((0, 0), (0, 0), (self.pad, self.pad)), mode="edge")
+        x_padded = pad_time(x, self.pad, self.pad, axis=2, mode="edge")
 
         # NCL -> NLC for conv_transpose1d
         x_nlc = x_padded.transpose(0, 2, 1)  # (batch, padded_length, channels)
@@ -211,7 +213,7 @@ class DownSample1d(nn.Module):
         """
         batch, channels, length = x.shape
 
-        x_padded = mx.pad(x, ((0, 0), (0, 0), (self.pad_left, self.pad_right)), mode="edge")
+        x_padded = pad_time(x, self.pad_left, self.pad_right, axis=2, mode="edge")
 
         # NCL -> NLC for conv1d
         x_nlc = x_padded.transpose(0, 2, 1)  # (batch, padded_length, channels)

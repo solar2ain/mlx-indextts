@@ -1,4 +1,6 @@
-"""Validation shared by the CLI and synthesis engines."""
+"""Options shared by the CLI and synthesis engines."""
+
+PADDING_MODES = ("mlx", "numpy")
 
 
 def validate_speed(speed: float) -> float:

@@ -12,11 +12,12 @@ def test_advanced_flags_follow_model_version():
     settings = {
         "top-p": 0.78, "temperature": 0.7, "top-k": 24, "max-tokens": 900,
         "cfg-rate": 0.65, "language": "zh", "duration-factor": 1.1,
-        "memory-limit": 12, "logs": "quiet", "quantize": "8",
+        "memory-limit": 12, "logs": "quiet", "quantize": "8", "padding": "numpy",
     }
     v15 = arguments(settings, "1.5")
     assert v15[:2] == ["--max-tokens", "900"]
     assert "--top-p" in v15 and "--quiet" in v15
+    assert v15[v15.index("--padding") + 1] == "numpy"
     assert "--cfg-rate" not in v15 and "--language" not in v15
     v25 = arguments(settings, "2.5")
     assert "--cfg-rate" in v25 and "--language" in v25

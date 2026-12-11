@@ -20,7 +20,7 @@ from threading import Lock, Thread
 from urllib.parse import quote, urlsplit
 from uuid import uuid4
 
-from mlx_indextts.qwen_emotion import DEFAULT_QWEN_EMOTION_MODEL, EMOTION_ORDER
+from mlx_indextts.qwen_emotion import EMOTION_ORDER
 from mlx_indextts.webui_options import arguments, emotion_arguments, schema
 from mlx_indextts.webui_worker import DONE
 
@@ -69,6 +69,22 @@ class Job:
     status: str = "running"
 
 
+def legacy_preset_signature(model_dir: Path, version: str) -> str | None:
+    """Identify the reference encoder behind a bundled legacy NPZ."""
+    filenames = ("config.json", "gpt.safetensors") if version == "1.5" else (
+        "config.yaml", "s2mel.safetensors", "vq2emb.safetensors", "wav2vec2bert_stats.pt",
+    )
+    digest = sha256()
+    for filename in filenames:
+        path = model_dir / filename
+        if not path.is_file():
+            return None
+        with path.open("rb") as source:
+            digest.update(f"{filename}:{path.stat().st_size}:".encode())
+            digest.update(source.read(65536))
+    return digest.hexdigest()
+
+
 def discover_models(root: Path) -> dict[str, Model]:
     from mlx_indextts.cli import detect_mlx_version
 
@@ -82,7 +98,8 @@ def discover_models(root: Path) -> dict[str, Model]:
                 config = json.loads((path / "config.json").read_text())
                 manifest = json.loads((path / "model_manifest.json").read_text()) if version == "2.5" else {}
                 bits = (manifest.get("quantization") or {}).get("bits") or config.get("quantize_bits")
-                found[path.name] = Model(path.resolve(), version, bits, manifest.get("source_revision"))
+                revision = manifest.get("source_revision") if version == "2.5" else legacy_preset_signature(path, version)
+                found[path.name] = Model(path.resolve(), version, bits, revision)
             except (OSError, ValueError):
                 continue
     return dict(sorted(found.items(), key=lambda item: item[1].version, reverse=True))
@@ -111,7 +128,7 @@ def discover_samples(local_root: Path) -> dict[str, Sample]:
 class WebUI:
     def __init__(
         self, models_dir: Path, output_dir: Path, references_dir: Path = Path("ref_audios"),
-        *, resident: bool = False, qwen_model: Path | None = None,
+        *, resident: bool = False,
     ):
         self.models_dir = models_dir.resolve()
         self.models = discover_models(self.models_dir)
@@ -121,8 +138,6 @@ class WebUI:
         self.resident: subprocess.Popen | None = None
         self.resident_key: tuple | None = None
         self.resident_model: str | None = None
-        qwen_model = qwen_model or self.models_dir / Path(DEFAULT_QWEN_EMOTION_MODEL).name
-        self.qwen_model = qwen_model.resolve() if qwen_model.is_dir() else None
         self.jobs: dict[str, Job] = {}
         self.lock = Lock()
         self.presets = self.load_presets()
@@ -141,16 +156,22 @@ class WebUI:
             except (KeyError, OSError, ValueError):
                 continue
 
-    def load_presets(self) -> dict[str, tuple[Path, str]]:
+    def load_presets(self) -> dict[tuple[str, str, str], Path]:
         root = ASSETS / "presets"
         if not (root / "manifest.json").is_file():
             return {}
         info = json.loads((root / "manifest.json").read_text())
-        return {
-            identifier: (root / (sample.name + ".npz"), info["revision"])
-            for identifier, sample in self.samples.items()
-            if not sample.local and sample.name in info["speakers"] and (root / (sample.name + ".npz")).is_file()
+        samples = {sample.name: identifier for identifier, sample in self.samples.items() if not sample.local}
+        presets = {
+            ("2.5", info["revision"], samples[name]): root / (name + ".npz")
+            for name in info["speakers"] if name in samples
         }
+        for record in info.get("legacy", []):
+            if record["speaker"] not in samples:
+                continue
+            for revision in record["signatures"]:
+                presets[record["version"], revision, samples[record["speaker"]]] = root / record["file"]
+        return {key: path for key, path in presets.items() if path.is_file()}
 
     def cache_options(self) -> list[dict]:
         with self.lock:
@@ -191,7 +212,7 @@ class WebUI:
         model = self.models[job.model]
         defaults = {
             "--memory-limit": {"1.5": "8.0", "2.0": "12.0", "2.5": None}[model.version],
-            "--quantize": "fp32", "--qwen-model": None,
+            "--quantize": "fp32",
         }
         if job.action == "speaker":
             defaults["--memory-limit"] = "8.0"
@@ -269,9 +290,10 @@ class WebUI:
             sample = self.samples[identifier]
             if kind == "sample":
                 return sample.path, sample.name
-            preset = self.presets.get(identifier)
-            if not emotion and job.action == "generate" and preset and preset[1] == self.models[job.model].revision:
-                return preset[0], sample.name
+            model = self.models[job.model]
+            preset = self.presets.get((model.version, model.revision, identifier))
+            if not emotion and job.action == "generate" and preset:
+                return preset, sample.name
             raise ValueError("当前模型不适用这份内置预制音色。")
         if kind == "cache" and isinstance(identifier, str):
             cache = self.jobs.get(identifier)
@@ -309,13 +331,6 @@ class WebUI:
         if version == "2.5" and mode == "audio":
             reference, _ = self.reference(request.get("emotionReference"), job, emotion=True)
             args.extend(["--emotion-reference-audio", str(reference)])
-        elif version == "2.5" and mode == "text":
-            emo_text = request.get("emotionText", "")
-            if not self.qwen_model:
-                raise ValueError("请在 WebUI 启动时用 --qwen-model 指定已转换的 Qwen 模型。")
-            if not isinstance(emo_text, str) or len(emo_text) > MAX_TEXT_LENGTH or "\0" in emo_text:
-                raise ValueError("情绪文本过长或无效。")
-            args.extend([f"--emo-text={emo_text}", "--qwen-model", str(self.qwen_model)])
         else:
             args.extend(emotion_arguments(mode, request, version))
         if request.get("play") is True:
@@ -433,7 +448,10 @@ class Handler(BaseHTTPRequestHandler):
             self.reply_json({
                 "models": [
                     {"id": label, "version": model.version, "quantize": model.quantize_bits,
-                     "presets": [key for key, (_, revision) in app.presets.items() if revision == model.revision]}
+                     "presets": [
+                         key for version, revision, key in app.presets
+                         if (version, revision) == (model.version, model.revision)
+                     ]}
                     for label, model in app.models.items()
                 ],
                 "modelsDir": str(app.models_dir),
@@ -441,7 +459,6 @@ class Handler(BaseHTTPRequestHandler):
                 "caches": app.cache_options(),
                 "parameters": schema(),
                 "emotions": EMOTION_ORDER,
-                "qwenAvailable": app.qwen_model is not None,
                 "residentDefault": app.resident_default,
                 "residentModel": app.resident_model,
                 "referenceLimit": MAX_REFERENCE_BYTES,
@@ -453,7 +470,10 @@ class Handler(BaseHTTPRequestHandler):
             with app.lock:
                 job = app.jobs.get(match[1])
                 if job and not match[2]:
-                    payload = {"status": job.status, "lines": list(job.lines), "residentModel": app.resident_model}
+                    payload = {
+                        "status": job.status, "lines": list(job.lines), "residentModel": app.resident_model,
+                        "voice": job.name,
+                    }
             if not job:
                 self.send_error(HTTPStatus.NOT_FOUND)
             elif not match[2]:
@@ -530,7 +550,7 @@ class LocalServer(ThreadingHTTPServer):
 def webui_command(args) -> None:
     app = WebUI(
         args.models_dir, args.output_dir, args.references_dir,
-        resident=args.resident, qwen_model=args.qwen_model,
+        resident=args.resident,
     )
     with LocalServer(args.port, app) as server:
         print(f"MLX IndexTTS WebUI: http://127.0.0.1:{server.server_port}", flush=True)

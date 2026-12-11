@@ -7,7 +7,7 @@ import sys
 import time
 from pathlib import Path
 
-from mlx_indextts.generation_options import validate_speed
+from mlx_indextts.generation_options import PADDING_MODES, validate_speed
 from mlx_indextts.model_version import (
     V25_LANGUAGES,
     V25_TOKENIZER,
@@ -126,10 +126,22 @@ def load_engine(version, model, options, progress):
 
 def generate_command(args, load_model=load_engine):
     """Handle synthesis with optional segment playback and quiet output."""
-    if args.quiet:
-        with open(os.devnull, "w") as sink, redirect_stdout(sink):
-            return _generate(args, None, load_model)
-    return _generate(args, _print_progress, load_model)
+    from mlx_indextts.models.padding import use_padding
+
+    with use_padding(args.padding):
+        if args.quiet:
+            with open(os.devnull, "w") as sink, redirect_stdout(sink):
+                return _generate(args, None, load_model)
+        if args.verbose or not sys.stdout.isatty() or os.environ.get("TERM") == "dumb":
+            return _generate(args, _print_progress, load_model)
+
+        from mlx_indextts.terminal_progress import TerminalProgress
+
+        progress = TerminalProgress(sys.stdout)
+        try:
+            return _generate(args, progress, load_model)
+        finally:
+            progress.finish()
 
 
 def _generate(args, progress, load_model):
@@ -202,6 +214,11 @@ def _generate(args, progress, load_model):
         progress(f"IndexTTS {version} loaded in {time.perf_counter() - started:.2f}s")
         progress("Preparing reference audio and text")
 
+    if args.verbose:
+        import mlx.core as mx
+
+        mx.reset_peak_memory()
+
     player_context = nullcontext(None)
     if args.play:
         from mlx_indextts.playback import SegmentPlayer
@@ -247,6 +264,8 @@ def _generate(args, progress, load_model):
                     "duration_factor": args.duration_factor,
                 })
             tts.generate(text=args.text, reference_audio=args.ref_audio, output_path=args.output, **options)
+        if args.verbose:
+            print(f"Peak memory: {mx.get_peak_memory() / 2**20:.2f} MiB (MLX synthesis, padding={args.padding})")
         if progress:
             progress(f"Audio saved to {args.output}")
 
@@ -465,6 +484,10 @@ def main(argv=None, *, load_model=None):
         default=1.0,
         help="Playback speed 0.5-2.0 (default: 1.0). Time-stretch without pitch change.",
     )
+    generate_parser.add_argument(
+        "--padding", choices=PADDING_MODES, default="mlx",
+        help="Acoustic/vocoder padding: mlx keeps work on the device; numpy trades speed for lower MLX peak memory",
+    )
     generate_parser.add_argument("--language", choices=("auto", *V25_LANGUAGES), default="auto", help="[2.5] Synthesis language")
     generate_parser.add_argument("--emotion-reference-audio", help="[2.5] Separate audio reference for emotion")
     generate_parser.add_argument("--emo-text", nargs="?", const="", help="[2.5] Infer emotion from the supplied text or the synthesis text")
@@ -513,7 +536,6 @@ def main(argv=None, *, load_model=None):
     webui_parser.add_argument("--output-dir", type=Path, default=Path("test_outputs/webui"), help="Directory for generated WAV and NPZ files")
     webui_parser.add_argument("--port", type=int, default=7860, help="Local port (default: 7860)")
     webui_parser.add_argument("--references-dir", type=Path, default=Path("ref_audios"), help="Additional local audio presets")
-    webui_parser.add_argument("--qwen-model", type=Path, help="Converted Qwen weights for text emotion")
     webui_parser.add_argument("--resident", action="store_true", help="Keep the current model loaded between jobs by default")
     webui_parser.set_defaults(func=webui_command)
 
