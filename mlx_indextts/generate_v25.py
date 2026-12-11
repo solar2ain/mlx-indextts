@@ -117,11 +117,9 @@ class IndexTTSv25(IndexTTSv2):
         qwen_model_path: str = DEFAULT_QWEN_EMOTION_MODEL,
         use_gpt_latent: bool = False,
         load_progress: Callable[[str], None] | None = None,
+        cache_limit_gb: float | None = None,
     ) -> None:
-        if memory_limit_gb is None:
-            configure_mlx_runtime()
-        elif memory_limit_gb > 0:
-            configure_mlx_runtime(memory_limit_gb=memory_limit_gb)
+        configure_mlx_runtime(memory_limit_gb=memory_limit_gb, cache_limit_gb=cache_limit_gb)
         configure_torch_threads()
 
         self.model_dir = Path(model_dir).resolve()

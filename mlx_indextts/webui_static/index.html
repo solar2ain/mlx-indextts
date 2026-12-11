@@ -6,6 +6,7 @@
   <title>声音工作台 | MLX IndexTTS</title>
   <link rel="icon" type="image/png" href="/favicon.png">
   <link rel="stylesheet" href="/styles.css">
+  <script src="/i18n.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
@@ -15,7 +16,14 @@
         <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
         <span>MLX <strong>IndexTTS</strong></span>
       </a>
-      <span class="connection"><i id="connection-dot"></i><span id="connection">连接中</span></span>
+      <div class="header-tools">
+        <select id="ui-language" aria-label="界面语言">
+          <option value="system">跟随系统</option>
+          <option value="zh" lang="zh">中文</option>
+          <option value="en" lang="en">English</option>
+        </select>
+        <span class="connection"><i id="connection-dot"></i><span id="connection">连接中</span></span>
+      </div>
     </header>
     <main>
       <div class="page-heading">
@@ -32,6 +40,7 @@
           </div>
           <div class="wave-zone">
             <canvas id="waveform" role="img" aria-label="合成音频波形" hidden></canvas>
+            <input id="waveform-seek" type="range" min="0" max="1000" value="0" aria-label="定位音频" title="点击或拖动波形定位" hidden>
             <div id="wave-grid" class="wave-grid" aria-hidden="true"></div>
             <output id="status" aria-live="polite">合成后的音频会显示在这里</output>
           </div>
@@ -60,7 +69,8 @@
               </div>
               <div class="editor-action">
                 <button class="primary" id="generate" type="submit" disabled>合成语音</button>
-                <button class="primary play-submit" id="generate-play" type="submit" title="生成时用系统播放器分段播报" disabled><span aria-hidden="true" class="triangle"></span>合成同时播放</button>
+                <button class="primary play-submit" id="generate-play" type="button" title="生成时用系统播放器分段播报" disabled><span aria-hidden="true" class="triangle"></span>合成同时播放</button>
+                <button class="primary stop-submit" id="stop-job" type="button" disabled hidden><span class="stop-icon" aria-hidden="true"></span>停止合成</button>
               </div>
             </section>
 
@@ -75,6 +85,13 @@
               <label for="model">模型</label>
               <select id="model" required></select>
               <p class="hint" id="model-hint" hidden></p>
+              <div class="cache-setting">
+                <div class="cache-heading">
+                  <label for="cache-limit">MLX 缓存上限</label>
+                  <output id="cache-value" for="cache-limit">2 GiB</output>
+                </div>
+                <input type="range" id="cache-limit" min="1" max="8" step="0.25" value="2" aria-valuetext="2 GiB">
+              </div>
               <div class="resident-controls">
                 <label class="checkbox"><input id="resident" type="checkbox">常驻模型</label>
                 <button class="text-button" id="unload" type="button" hidden>释放模型</button>

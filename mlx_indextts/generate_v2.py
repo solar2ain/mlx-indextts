@@ -33,6 +33,7 @@ from mlx_indextts.audio import LiveAudio, time_stretch_wsola
 from mlx_indextts.generate import compress_silence, crossfade_segments
 from mlx_indextts.generation_options import validate_speed, validate_token_limits
 from mlx_indextts.model_assets import resolve_model_asset, resolve_w2v_bert
+from mlx_indextts.performance import configure_mlx_runtime
 
 
 # 8 emotion categories in IndexTTS 2.0
@@ -113,6 +114,7 @@ class IndexTTSv2:
         mlx_model_dir: Optional[str] = None,
         memory_limit_gb: float = 0,
         quantize_bits: Optional[int] = None,
+        cache_limit_gb: float | None = None,
     ):
         """Initialize IndexTTS 2.0.
 
@@ -121,12 +123,11 @@ class IndexTTSv2:
             config_path: Path to config.yaml (optional, defaults to model_dir/config.yaml)
             device: PyTorch device for preprocessing (mps, cuda, cpu)
             mlx_model_dir: Alias for model_dir (for backwards compatibility)
-            memory_limit_gb: GPU memory limit in GB (0 = no limit)
+            memory_limit_gb: MLX graph memory guideline in GiB (0 leaves it unchanged)
             quantize_bits: Runtime quantization bits for GPT (4 or 8), None for no quantization
+            cache_limit_gb: Reusable MLX buffer cache limit in GiB (0 disables caching)
         """
-        # Set memory limit if specified
-        if memory_limit_gb > 0:
-            mx.set_memory_limit(int(memory_limit_gb * 1024 * 1024 * 1024))
+        configure_mlx_runtime(memory_limit_gb=memory_limit_gb, cache_limit_gb=cache_limit_gb)
 
         self.model_dir = Path(model_dir)
         self.device = self._resolve_torch_device(device)

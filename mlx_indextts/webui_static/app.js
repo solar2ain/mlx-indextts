@@ -9,6 +9,7 @@ const status = el("status");
 const monitor = el("result-audio");
 const download = el("download");
 const canvas = el("waveform");
+const waveSeek = el("waveform-seek");
 const segmentProgress = el("segment-progress");
 const usedVoice = el("used-voice");
 const preview = new Audio();
@@ -18,13 +19,18 @@ const state = {
   reference: { kind: "sample", id: "girl" },
   caches: [],
   busy: false,
+  activeJob: null,
+  stopping: false,
   previewing: null,
   waveform: null,
   residentModel: null,
+  usedVoice: "",
+  statusMessage: "合成后的音频会显示在这里",
+  connected: null,
 };
 
-const shortExample = "清晨下过一阵小雨。石板路还湿着。\n我们沿着河边慢慢往前走。远处传来几声鸟叫。";
-const longExample = `清晨下过一阵小雨，石板路还湿着。我们推开院门，沿河慢慢往前走。水面很平，只有几片落叶在桥洞下面打转。
+const shortExampleZh = "清晨下过一阵小雨。石板路还湿着。\n我们沿着河边慢慢往前走。远处传来几声鸟叫。";
+const longExampleZh = `清晨下过一阵小雨，石板路还湿着。我们推开院门，沿河慢慢往前走。水面很平，只有几片落叶在桥洞下面打转。
 
 走到街角，面包店刚刚开门。店主把一盘热面包摆上柜台，空气里有淡淡的麦香。我们买了两只，装进纸袋继续赶路。
 
@@ -36,8 +42,23 @@ const longExample = `清晨下过一阵小雨，石板路还湿着。我们推�
 
 列车进站的时候，站台上的人陆续收起雨伞。我们挑了靠窗的座位，望着小城向后退去。阳光照进来，纸袋底还留着一点温热。`;
 
-function showStatus(message, error = false) {
-  if (status.textContent !== message) status.textContent = message;
+const shortExampleEn = "It rained early this morning. The stone path is still wet.\nWe take our time walking along the river. A few birds call in the distance.";
+const longExampleEn = `It rained early this morning, and the stone path outside is still wet. We open the courtyard gate and follow the river. The water barely moves. A few leaves turn slowly beneath the bridge.
+
+At the corner, a bakery has just opened. The owner sets a tray of warm bread on the counter. We buy two rolls and carry them in a paper bag.
+
+The sky grows brighter as we cross the bridge. Someone on the opposite bank is gathering a fishing net. A small boat passes close to shore, and the person aboard gives us a wave.
+
+We stop on a bench in a small park and share the bread. Drops still fall from the trees. Every so often one taps softly against the back of the bench.
+
+At the station, we wait under the eaves and watch the first light reach the sign. Getting up a little earlier makes a familiar walk feel different.
+
+The train arrives. We find a window seat and watch the town fall away. Sunlight comes in, and the bottom of the paper bag is still a little warm.`;
+
+function showStatus(source, error = false) {
+  state.statusMessage = source;
+  const localized = translate(source);
+  if (status.textContent !== localized) status.textContent = localized;
   status.classList.toggle("error", error);
 }
 
@@ -48,7 +69,7 @@ function currentModel() {
 function updateControls() {
   const length = manuscript.value.length.toLocaleString("en-US");
   const limit = manuscript.maxLength.toLocaleString("en-US");
-  el("text-count").textContent = `${length} / ${limit} 字符`;
+  el("text-count").textContent = formatMessage`${length} / ${limit} 字符`;
   el("clear-text").hidden = !manuscript.value;
   const selectedModel = currentModel();
   const valid = Boolean(selectedModel && state.reference && !state.busy);
@@ -56,14 +77,17 @@ function updateControls() {
   const canGenerate = valid && Boolean(manuscript.value.trim());
   el("generate").disabled = !canGenerate;
   el("generate-play").disabled = !canGenerate;
+  el("stop-job").hidden = !state.busy;
+  el("stop-job").disabled = !state.activeJob || state.stopping;
+  el("cache-limit").disabled = state.busy;
   el("cache").disabled = !valid || state.reference.kind === "cache" ||
     (state.reference.kind === "upload" && /\.npz$/i.test(state.reference.file.name));
   el("unload").hidden = !state.residentModel;
   el("unload").disabled = state.busy;
   el("resident-status").hidden = !state.residentModel;
-  el("resident-status").textContent = state.residentModel ? `已常驻 ${state.residentModel}` : "";
+  el("resident-status").textContent = state.residentModel ? formatMessage`已常驻 ${state.residentModel}` : "";
   const name = referenceName(state.reference);
-  el("selected-voice").textContent = name ? `已选 ${name}` : "";
+  el("selected-voice").textContent = name ? formatMessage`已选 ${name}` : "";
   el("builtin-cache-label").hidden = state.reference?.kind !== "sample" || !selectedModel?.presets.includes(state.reference.id);
 }
 
@@ -73,8 +97,9 @@ function referenceName(reference) {
 }
 
 function showUsedVoice(name) {
+  state.usedVoice = name;
   usedVoice.hidden = !name;
-  usedVoice.textContent = name ? `音色 ${name}` : "";
+  usedVoice.textContent = name ? formatMessage`音色 ${name}` : "";
 }
 
 function selectReference(reference) {
@@ -85,7 +110,7 @@ function selectReference(reference) {
   updateControls();
 }
 
-function voiceRow(reference, name, ...actions) {
+function voiceRow(reference, name, englishName = "", ...actions) {
   const row = document.createElement("div");
   row.className = "voice";
   const label = document.createElement("label");
@@ -94,10 +119,21 @@ function voiceRow(reference, name, ...actions) {
   input.name = "voice";
   input.value = reference.id;
   input.addEventListener("change", () => selectReference(reference));
+  const names = document.createElement("span");
+  names.className = "voice-names";
   const title = document.createElement("span");
   title.textContent = name;
   title.title = name;
-  label.append(input, title);
+  names.append(title);
+  if (englishName) {
+    const subtitle = document.createElement("small");
+    subtitle.className = "voice-translation";
+    subtitle.lang = "en";
+    subtitle.textContent = englishName;
+    subtitle.title = englishName;
+    names.append(subtitle);
+  }
+  label.append(input, names);
   row.append(label, ...actions);
   return row;
 }
@@ -112,7 +148,7 @@ function voiceTag(text) {
 function stopPreview() {
   preview.pause();
   if (state.previewing) {
-    state.previewing.textContent = "试听";
+    state.previewing.textContent = translate("试听");
     state.previewing.setAttribute("aria-pressed", "false");
     state.previewing = null;
   }
@@ -122,8 +158,8 @@ function previewButton(url, name) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "voice-action";
-  button.textContent = "试听";
-  button.setAttribute("aria-label", `试听 ${name}`);
+  button.textContent = translate("试听");
+  button.setAttribute("aria-label", formatMessage`试听 ${name}`);
   button.setAttribute("aria-pressed", "false");
   button.addEventListener("click", async () => {
     const wasPlaying = state.previewing === button;
@@ -132,7 +168,7 @@ function previewButton(url, name) {
     monitor.pause();
     preview.src = url;
     state.previewing = button;
-    button.textContent = "停止";
+    button.textContent = translate("停止");
     button.setAttribute("aria-pressed", "true");
     try {
       await preview.play();
@@ -145,7 +181,7 @@ function previewButton(url, name) {
 }
 
 async function deleteCache(cache) {
-  if (state.busy || !window.confirm(`删除「${cache.name}」的 NPZ？`)) return;
+  if (state.busy || !window.confirm(formatMessage`删除「${cache.name}」的 NPZ？`)) return;
   try {
     await requestJSON(`/api/caches/${cache.id}`, { method: "DELETE" });
     state.caches = state.caches.filter((item) => item.id !== cache.id);
@@ -161,29 +197,31 @@ function renderVoices() {
   stopPreview();
   const filter = el("voice-source").value;
   const query = el("voice-search").value.trim().toLocaleLowerCase();
-  const matches = (name) => name.toLocaleLowerCase().includes(query);
+  const matches = (...names) => names.some((name) => name && name.toLocaleLowerCase().includes(query));
   const entries = [];
   const selectedModel = currentModel();
   for (const { id, name, local } of state.options.samples) {
-    if (!matches(name) || (filter !== "all" && filter !== (local ? "local" : "built-in"))) continue;
+    const englishName = voiceNamesInEnglish.get(name);
+    if (!matches(name, englishName) || (filter !== "all" && filter !== (local ? "local" : "built-in"))) continue;
     const previewAction = previewButton(`/samples/${id}`, name);
-    const actions = selectedModel?.presets.includes(id) ? [voiceTag("已预制"), previewAction] : [previewAction];
-    entries.push(voiceRow({ kind: "sample", id }, name, ...actions));
+    const actions = selectedModel?.presets.includes(id) ? [voiceTag(translate("已预制")), previewAction] : [previewAction];
+    entries.push(voiceRow({ kind: "sample", id }, name, englishName, ...actions));
   }
   for (const cache of state.caches.filter((item) => item.model === model.value)) {
-    if (!matches(cache.name) || (filter !== "all" && filter !== "cache")) continue;
+    const englishName = voiceNamesInEnglish.get(cache.name);
+    if (!matches(cache.name, englishName) || (filter !== "all" && filter !== "cache")) continue;
     const link = document.createElement("a");
     link.className = "voice-action";
     link.href = `/api/jobs/${cache.id}/file?download=1`;
-    link.textContent = "下载";
-    link.setAttribute("aria-label", `下载 ${cache.name} 的 NPZ`);
+    link.textContent = translate("下载");
+    link.setAttribute("aria-label", formatMessage`下载 ${cache.name} 的 NPZ`);
     const remove = document.createElement("button");
     remove.type = "button";
     remove.className = "voice-action voice-delete";
-    remove.textContent = "删除";
-    remove.setAttribute("aria-label", `删除 ${cache.name} 的 NPZ`);
+    remove.textContent = translate("删除");
+    remove.setAttribute("aria-label", formatMessage`删除 ${cache.name} 的 NPZ`);
     remove.addEventListener("click", () => deleteCache(cache));
-    entries.unshift(voiceRow(cache, `${cache.name}（NPZ）`, link, remove));
+    entries.unshift(voiceRow(cache, formatMessage`${cache.name}（NPZ）`, englishName, link, remove));
   }
   if (state.upload && matches(state.upload.file.name) &&
       (filter === "all" || filter === "local" || (filter === "cache" && /\.npz$/i.test(state.upload.file.name)))) {
@@ -192,7 +230,7 @@ function renderVoices() {
   if (!entries.length) {
     const empty = document.createElement("p");
     empty.className = "hint";
-    empty.textContent = query ? "没有匹配的音色" : "这里还没有音色";
+    empty.textContent = translate(query ? "没有匹配的音色" : "这里还没有音色");
     entries.push(empty);
   }
   voices.replaceChildren(...entries);
@@ -202,7 +240,7 @@ function renderVoices() {
 async function requestJSON(url, options) {
   const response = await fetch(url, options);
   const data = await response.json();
-  if (!response.ok) throw new Error(data.error || `请求失败（${response.status}）`);
+  if (!response.ok) throw new Error(data.error || formatMessage`请求失败（${response.status}）`);
   return data;
 }
 
@@ -240,26 +278,26 @@ function renderParameters() {
     const fieldset = document.createElement("fieldset");
     fieldset.dataset.group = group.id;
     const title = document.createElement("legend");
-    title.textContent = group.name;
+    localizeElement(title, group.name);
     const fields = document.createElement("div");
     fields.className = "parameter-grid";
     for (const field of group.fields) {
       const label = document.createElement("label");
       const caption = document.createElement("span");
       caption.id = `parameter-label-${field.id}`;
-      caption.textContent = field.label;
+      localizeElement(caption, field.label);
       const input = document.createElement(field.choices ? "select" : "input");
       input.id = `parameter-${field.id}`;
       input.setAttribute("aria-labelledby", caption.id);
       if (field.choices) {
-        for (const choice of field.choices) input.append(new Option(choiceLabels[choice] || choice, choice));
+        for (const choice of field.choices) input.append(localizeElement(new Option("", choice), choiceLabels[choice] || choice));
         input.value = field.default;
       } else {
         input.type = "number";
         input.step = field.integer ? "1" : "any";
         input.min = field.min;
         if (field.max !== null) input.max = field.max;
-        input.placeholder = field.default;
+        localizeElement(input, field.default, "placeholder");
       }
       label.append(caption, input);
       fields.append(label);
@@ -270,7 +308,7 @@ function renderParameters() {
   el("parameter-groups").replaceChildren(...sections);
   el("emotion-mix").replaceChildren(...state.options.emotions.map((name) => {
     const label = document.createElement("label");
-    label.textContent = emotionLabels[name];
+    label.append(localizeElement(document.createElement("span"), emotionLabels[name]));
     const input = document.createElement("input");
     input.id = `weight-${name}`;
     input.type = "number";
@@ -282,7 +320,7 @@ function renderParameters() {
     return label;
   }));
   const audio = el("emotion-reference");
-  audio.replaceChildren(new Option("选择内置参考音色", ""));
+  audio.replaceChildren(localizeElement(new Option("", ""), "选择内置参考音色"));
   for (const sample of state.options.samples) audio.append(new Option(sample.name, sample.id));
 }
 
@@ -310,7 +348,7 @@ function updateModelSettings() {
   if (version && version !== "1.5") modes.push(...state.options.emotions, "mix");
   if (version === "2.5") modes.push("audio");
   const previous = emotion.value;
-  emotion.replaceChildren(...modes.map((mode) => new Option(emotionLabels[mode], mode)));
+  emotion.replaceChildren(...modes.map((mode) => localizeElement(new Option("", mode), emotionLabels[mode])));
   emotion.value = modes.includes(previous) ? previous : "reference";
   el("emotion-field").hidden = !version || version === "1.5";
   updateEmotion();
@@ -324,7 +362,25 @@ function readSettings() {
       if (!input.disabled && input.value !== "") settings[field.id] = field.choices ? input.value : input.valueAsNumber;
     }
   }
+  settings["cache-limit"] = el("cache-limit").valueAsNumber;
   return settings;
+}
+
+async function stopJob() {
+  const id = state.activeJob;
+  if (!id || state.stopping) return;
+  state.stopping = true;
+  showStatus("正在停止合成…");
+  updateControls();
+  try {
+    await requestJSON(`/api/jobs/${id}`, { method: "DELETE" });
+  } catch (error) {
+    if (state.activeJob === id) {
+      state.stopping = false;
+      showStatus(error.message, true);
+      updateControls();
+    }
+  }
 }
 
 async function readEmotion(body) {
@@ -342,7 +398,7 @@ async function readEmotion(body) {
   }
 }
 
-function updateLog(lines) {
+function updateLog(lines, play) {
   if (!lines.length) return;
   const log = el("log");
   const content = lines.join("\n");
@@ -350,6 +406,7 @@ function updateLog(lines) {
   log.textContent = content;
   log.scrollTop = log.scrollHeight;
   el("log-box").hidden = false;
+  const live = lines.some((line) => line.startsWith("Live playback enabled"));
   for (const line of [...lines].reverse()) {
     const match = line.match(/^(?:Generating segment (\d+\/\d+)|Segment (\d+\/\d+) ready)/);
     if (match) {
@@ -357,10 +414,16 @@ function updateLog(lines) {
       segmentProgress.max = count;
       segmentProgress.value = match[1] ? segment - 1 : segment;
       segmentProgress.hidden = false;
-      showStatus(match[1] ? `正在合成第 ${match[1]} 段` : `第 ${match[2]} 段已完成`);
+      const progressText = match[1] ? message`正在合成第 ${match[1]} 段` : message`第 ${match[2]} 段已完成`;
+      const buffering = live && segmentProgress.value < Math.min(2, count);
+      showStatus(buffering ? message`${progressText}，正在缓冲播放` : progressText);
       return;
     }
-    if (line.startsWith("Audio saved")) return showStatus("音频已保存，任务即将结束");
+    if (line.startsWith("Audio saved")) {
+      segmentProgress.value = segmentProgress.max;
+      if (play) segmentProgress.hidden = false;
+      return showStatus(play ? "音频已保存，播放完成后结束" : "音频已保存");
+    }
     if (line.startsWith("Computing speaker conditioning")) return showStatus("正在预制音色");
     if (line.startsWith("Preparing reference")) return showStatus("正在处理参考音色和文稿");
     if (line.startsWith("Reusing resident")) return showStatus("正在复用常驻模型");
@@ -377,7 +440,14 @@ function drawWaveform() {
   const context = canvas.getContext("2d");
   const { width, height } = canvas;
   const columns = Math.max(1, Math.min(peaks.length, Math.floor(width / (3.5 * scale))));
-  const progress = monitor.duration ? monitor.currentTime / monitor.duration : 0;
+  const duration = monitor.duration;
+  const seekable = Number.isFinite(duration) && duration > 0;
+  const progress = seekable ? Math.min(1, monitor.currentTime / duration) : 0;
+  waveSeek.hidden = !seekable;
+  if (seekable) {
+    waveSeek.value = Math.round(progress * Number(waveSeek.max));
+    waveSeek.setAttribute("aria-valuetext", formatMessage`${monitor.currentTime.toFixed(1)} 秒 / ${duration.toFixed(1)} 秒`);
+  }
   for (let column = 0; column < columns; column++) {
     const start = Math.floor(column * peaks.length / columns);
     const end = Math.floor((column + 1) * peaks.length / columns);
@@ -386,6 +456,10 @@ function drawWaveform() {
     const bar = Math.max(scale, peak * height * .9);
     context.fillStyle = column / columns < progress ? "#77e2c1" : "#b1afff";
     context.fillRect(column * width / columns, (height - bar) / 2, 1.7 * scale, bar);
+  }
+  if (progress > 0) {
+    context.fillStyle = "#77e2c1";
+    context.fillRect(Math.min(progress * width, width - scale), 0, scale, height);
   }
 }
 
@@ -428,8 +502,10 @@ function showWav(url, lines) {
   monitor.onloadedmetadata = () => {
     const duration = monitor.duration;
     if (!Number.isFinite(duration)) return;
-    statistics.textContent = `${duration.toFixed(2)} 秒${rtf ? `　RTF ${rtf[1].replace(/\.$/, "")}` : ""}`;
+    localizeElement(statistics, message`${duration.toFixed(2)} 秒`, "textContent",
+      rtf ? ` · RTF ${rtf[1].replace(/\.$/, "")}` : "");
     statistics.hidden = false;
+    drawWaveform();
   };
   loadWaveform(url);
 }
@@ -455,6 +531,7 @@ async function run(action, play = false) {
     monitor.load();
     download.hidden = true;
     canvas.hidden = true;
+    waveSeek.hidden = true;
     el("statistics").hidden = true;
     el("wave-grid").hidden = false;
     state.waveform = null;
@@ -474,16 +551,23 @@ async function run(action, play = false) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
+    state.activeJob = id;
+    updateControls();
     showStatus(action === "speaker" ? "正在预制音色" : "正在生成语音");
     let job = await requestJSON(`/api/jobs/${id}`);
-    while (job.status === "running") {
-      updateLog(job.lines);
+    while (job.status === "running" || job.status === "stopping") {
+      if (!state.stopping) updateLog(job.lines, play);
       await new Promise((resolve) => setTimeout(resolve, 650));
       job = await requestJSON(`/api/jobs/${id}`);
     }
-    updateLog(job.lines);
+    updateLog(job.lines, play);
     if (action === "generate" && job.voice) showUsedVoice(job.voice);
     state.residentModel = job.residentModel;
+    if (job.status === "cancelled") {
+      if (job.outputReady) showWav(`/api/jobs/${id}/file`, job.lines);
+      showStatus(job.outputReady ? "已停止播放，音频已保存" : "已停止合成");
+      return;
+    }
     if (job.status === "failed") {
       el("log-box").open = true;
       throw new Error("CLI 任务失败。请展开日志查看错误。");
@@ -507,6 +591,8 @@ async function run(action, play = false) {
   } finally {
     segmentProgress.hidden = true;
     state.busy = false;
+    state.activeJob = null;
+    state.stopping = false;
     updateControls();
   }
 }
@@ -522,9 +608,9 @@ async function init() {
       return option;
     }));
     if (!state.options.models.length) {
-      model.append(new Option("未发现已转换模型", ""));
+      model.append(localizeElement(new Option("", ""), "未发现已转换模型"));
       model.disabled = true;
-      el("model-hint").textContent = `请将已转换的模型放到 ${state.options.modelsDir} 后重启。`;
+      localizeElement(el("model-hint"), message`请将已转换的模型放到 ${state.options.modelsDir} 后重启。`);
       el("model-hint").hidden = false;
     }
     state.caches = state.options.caches.map((cache) => ({ ...cache, kind: "cache" }));
@@ -533,10 +619,12 @@ async function init() {
     renderParameters();
     updateModelSettings();
     renderVoices();
-    el("connection").textContent = "本机服务已连接";
+    state.connected = true;
+    refreshConnection();
     el("connection-dot").classList.add("ready");
   } catch {
-    el("connection").textContent = "本机服务连接失败";
+    state.connected = false;
+    refreshConnection();
     showStatus("请在终端启动 WebUI，然后刷新页面。", true);
   }
 }
@@ -547,13 +635,20 @@ form.addEventListener("invalid", (event) => {
 }, true);
 form.addEventListener("submit", (event) => {
   event.preventDefault();
-  run("generate", event.submitter?.id === "generate-play");
+  run("generate");
+});
+el("generate-play").addEventListener("click", () => run("generate", true));
+el("stop-job").addEventListener("click", stopJob);
+el("cache-limit").addEventListener("input", (event) => {
+  const label = `${event.target.value} GiB`;
+  el("cache-value").textContent = label;
+  event.target.setAttribute("aria-valuetext", label);
 });
 el("cache").addEventListener("click", () => run("speaker"));
 manuscript.addEventListener("input", updateControls);
-for (const [id, text] of [["insert-short", shortExample], ["insert-long", longExample]]) {
+for (const [id, zh, en] of [["insert-short", shortExampleZh, shortExampleEn], ["insert-long", longExampleZh, longExampleEn]]) {
   el(id).addEventListener("click", () => {
-    manuscript.value = text;
+    manuscript.value = uiLanguage === "zh" ? zh : en;
     manuscript.focus();
     updateControls();
   });
@@ -597,6 +692,39 @@ el("reference-file").addEventListener("change", (event) => {
 });
 monitor.addEventListener("play", stopPreview);
 monitor.addEventListener("timeupdate", drawWaveform);
+waveSeek.addEventListener("input", () => {
+  if (!Number.isFinite(monitor.duration)) return;
+  monitor.currentTime = monitor.duration * Number(waveSeek.value) / Number(waveSeek.max);
+  drawWaveform();
+});
 preview.addEventListener("ended", stopPreview);
 new ResizeObserver(drawWaveform).observe(canvas);
+function refreshConnection() {
+  if (state.connected !== null) {
+    el("connection").textContent = translate(state.connected ? "本机服务已连接" : "本机服务连接失败");
+  }
+}
+
+const languagePicker = el("ui-language");
+languagePicker.value = languagePreference;
+function refreshLanguage() {
+  applyLanguage(languagePicker.value);
+  showStatus(state.statusMessage, status.classList.contains("error"));
+  showUsedVoice(state.usedVoice);
+  refreshConnection();
+  if (state.options) renderVoices();
+  drawWaveform();
+}
+languagePicker.addEventListener("change", () => {
+  try {
+    localStorage.setItem("mlx-indextts-language", languagePicker.value);
+  } catch {
+    // Language can still change when browser storage is unavailable.
+  }
+  refreshLanguage();
+});
+window.addEventListener("languagechange", () => {
+  if (languagePicker.value === "system") refreshLanguage();
+});
+refreshLanguage();
 init();
