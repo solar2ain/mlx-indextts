@@ -26,6 +26,7 @@
         <section class="monitor" aria-labelledby="monitor-title">
           <div class="monitor-top">
             <h2 id="monitor-title">合成试听</h2>
+            <span id="used-voice" class="used-voice" hidden></span>
             <span id="statistics" hidden></span>
             <a id="download" class="download" hidden>下载 WAV <span aria-hidden="true">↓</span></a>
           </div>
@@ -34,6 +35,7 @@
             <div id="wave-grid" class="wave-grid" aria-hidden="true"></div>
             <output id="status" aria-live="polite">合成后的音频会显示在这里</output>
           </div>
+          <progress id="segment-progress" aria-label="分段合成进度" hidden></progress>
           <audio id="result-audio" controls preload="metadata" aria-label="合成音频" hidden></audio>
           <details id="log-box" hidden>
             <summary>CLI 进度日志</summary>
@@ -46,7 +48,10 @@
             <section class="panel manuscript" aria-labelledby="text-label">
               <div class="panel-heading">
                 <h2><label for="manuscript" id="text-label">合成文稿</label></h2>
-                <button class="text-button" id="insert-example" type="button">填入示例</button>
+                <div class="example-buttons" role="group" aria-label="示例文稿">
+                  <button class="text-button" id="insert-short" type="button">短示例</button>
+                  <button class="text-button" id="insert-long" type="button">长示例</button>
+                </div>
               </div>
               <textarea id="manuscript" name="text" placeholder="输入你想听到的文字…" maxlength="10000" spellcheck="false" required></textarea>
               <div class="editor-tools">
@@ -105,10 +110,6 @@
               <label id="emotion-audio-field" class="emotion-option" hidden>情绪参考音频
                 <select id="emotion-reference" aria-label="情绪参考音频"></select>
                 <input id="emotion-file" type="file" accept=".wav,.mp3,.flac,.m4a,.ogg,.aiff" aria-label="上传情绪参考音频">
-              </label>
-              <label id="emotion-text-field" class="emotion-option" hidden>情绪提示文本
-                <input id="emotion-text" type="text" maxlength="10000" placeholder="留空时读合成文稿">
-                <span id="qwen-hint" class="hint" hidden>请在启动时配置 --qwen-model。</span>
               </label>
             </div>
           </aside>

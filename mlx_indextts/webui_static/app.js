@@ -9,6 +9,8 @@ const status = el("status");
 const monitor = el("result-audio");
 const download = el("download");
 const canvas = el("waveform");
+const segmentProgress = el("segment-progress");
+const usedVoice = el("used-voice");
 const preview = new Audio();
 
 const state = {
@@ -21,7 +23,18 @@ const state = {
   residentModel: null,
 };
 
-const example = "清晨下过一阵小雨。石板路还湿着。\n我们沿着河边慢慢往前走。远处传来几声鸟叫。";
+const shortExample = "清晨下过一阵小雨。石板路还湿着。\n我们沿着河边慢慢往前走。远处传来几声鸟叫。";
+const longExample = `清晨下过一阵小雨，石板路还湿着。我们推开院门，沿河慢慢往前走。水面很平，只有几片落叶在桥洞下面打转。
+
+走到街角，面包店刚刚开门。店主把一盘热面包摆上柜台，空气里有淡淡的麦香。我们买了两只，装进纸袋继续赶路。
+
+过了桥，天色渐渐亮起来。河对岸有人在收渔网，还有一条小船贴着岸边划过。船上的人抬了抬手，我们也向他挥手。
+
+路边有一座不大的公园。我们在长椅上坐了一会儿，分着吃完了面包。树梢上的雨水偶尔落下来，敲在椅背上，声音很轻。
+
+再往前就是车站。车还没到，我们站在檐下，看着第一束阳光照到路牌上。原来早起一会儿，一条熟悉的路也会变得不太一样。
+
+列车进站的时候，站台上的人陆续收起雨伞。我们挑了靠窗的座位，望着小城向后退去。阳光照进来，纸袋底还留着一点温热。`;
 
 function showStatus(message, error = false) {
   if (status.textContent !== message) status.textContent = message;
@@ -47,11 +60,19 @@ function updateControls() {
   el("unload").disabled = state.busy;
   el("resident-status").hidden = !state.residentModel;
   el("resident-status").textContent = state.residentModel ? `已常驻 ${state.residentModel}` : "";
-  const sample = state.options?.samples.find((entry) => entry.id === state.reference?.id);
-  const cache = state.caches.find((entry) => entry.id === state.reference?.id);
-  const name = sample?.name || cache?.name || state.reference?.file?.name;
+  const name = referenceName(state.reference);
   el("selected-voice").textContent = name ? `已选 ${name}` : "";
   el("builtin-cache-label").hidden = state.reference?.kind !== "sample" || !selectedModel?.presets.includes(state.reference.id);
+}
+
+function referenceName(reference) {
+  return state.options?.samples.find((entry) => entry.id === reference?.id)?.name ||
+    state.caches.find((entry) => entry.id === reference?.id)?.name || reference?.file?.name || "";
+}
+
+function showUsedVoice(name) {
+  usedVoice.hidden = !name;
+  usedVoice.textContent = name ? `音色 ${name}` : "";
 }
 
 function selectReference(reference) {
@@ -204,9 +225,12 @@ async function referencePayload(reference, usePreset = false) {
 const emotionLabels = {
   reference: "跟随参考音色", calm: "平静", happy: "高兴", sad: "悲伤", angry: "愤怒",
   afraid: "恐惧", disgusted: "反感", melancholic: "低落", surprised: "惊讶",
-  mix: "混合情绪", audio: "独立音频参考", text: "根据文本推断",
+  mix: "混合情绪", audio: "独立音频参考",
 };
-const choiceLabels = { fp32: "模型默认", auto: "自动", verbose: "详细", normal: "标准", quiet: "安静" };
+const choiceLabels = {
+  fp32: "模型默认", auto: "自动", verbose: "详细", normal: "标准", quiet: "安静",
+  mlx: "MLX · 优先速度", numpy: "NumPy · 省显存",
+};
 
 function renderParameters() {
   const sections = [];
@@ -219,9 +243,12 @@ function renderParameters() {
     fields.className = "parameter-grid";
     for (const field of group.fields) {
       const label = document.createElement("label");
-      label.textContent = field.label;
+      const caption = document.createElement("span");
+      caption.id = `parameter-label-${field.id}`;
+      caption.textContent = field.label;
       const input = document.createElement(field.choices ? "select" : "input");
       input.id = `parameter-${field.id}`;
+      input.setAttribute("aria-labelledby", caption.id);
       if (field.choices) {
         for (const choice of field.choices) input.append(new Option(choiceLabels[choice] || choice, choice));
         input.value = field.default;
@@ -232,7 +259,7 @@ function renderParameters() {
         if (field.max !== null) input.max = field.max;
         input.placeholder = field.default;
       }
-      label.append(input);
+      label.append(caption, input);
       fields.append(label);
     }
     fieldset.append(title, fields);
@@ -262,8 +289,6 @@ function updateEmotion() {
   el("emotion-mix").hidden = mode !== "mix";
   for (const input of el("emotion-mix").querySelectorAll("input")) input.disabled = mode !== "mix";
   el("emotion-audio-field").hidden = mode !== "audio";
-  el("emotion-text-field").hidden = mode !== "text";
-  el("qwen-hint").hidden = state.options.qwenAvailable;
 }
 
 function updateModelSettings() {
@@ -281,7 +306,7 @@ function updateModelSettings() {
   const emotion = el("emotion");
   const modes = ["reference"];
   if (version && version !== "1.5") modes.push(...state.options.emotions, "mix");
-  if (version === "2.5") modes.push("audio", "text");
+  if (version === "2.5") modes.push("audio");
   const previous = emotion.value;
   emotion.replaceChildren(...modes.map((mode) => new Option(emotionLabels[mode], mode)));
   emotion.value = modes.includes(previous) ? previous : "reference";
@@ -312,8 +337,6 @@ async function readEmotion(body) {
     body.emotionReference = file
       ? await referencePayload({ kind: "upload", file })
       : { kind: "sample", id: el("emotion-reference").value };
-  } else if (body.emotion === "text") {
-    body.emotionText = el("emotion-text").value;
   }
 }
 
@@ -328,6 +351,10 @@ function updateLog(lines) {
   for (const line of [...lines].reverse()) {
     const match = line.match(/^(?:Generating segment (\d+\/\d+)|Segment (\d+\/\d+) ready)/);
     if (match) {
+      const [segment, count] = (match[1] || match[2]).split("/").map(Number);
+      segmentProgress.max = count;
+      segmentProgress.value = match[1] ? segment - 1 : segment;
+      segmentProgress.hidden = false;
       showStatus(match[1] ? `正在合成第 ${match[1]} 段` : `第 ${match[2]} 段已完成`);
       return;
     }
@@ -418,7 +445,9 @@ async function run(action) {
   el("log").textContent = "";
   el("log-box").hidden = true;
   el("log-box").open = false;
+  segmentProgress.hidden = true;
   if (action === "generate") {
+    showUsedVoice(referenceName(reference));
     monitor.hidden = true;
     monitor.removeAttribute("src");
     monitor.load();
@@ -451,6 +480,7 @@ async function run(action) {
       job = await requestJSON(`/api/jobs/${id}`);
     }
     updateLog(job.lines);
+    if (action === "generate" && job.voice) showUsedVoice(job.voice);
     state.residentModel = job.residentModel;
     if (job.status === "failed") {
       el("log-box").open = true;
@@ -473,6 +503,7 @@ async function run(action) {
   } catch (error) {
     showStatus(error.message, true);
   } finally {
+    segmentProgress.hidden = true;
     state.busy = false;
     updateControls();
   }
@@ -518,11 +549,13 @@ form.addEventListener("submit", (event) => {
 });
 el("cache").addEventListener("click", () => run("speaker"));
 manuscript.addEventListener("input", updateControls);
-el("insert-example").addEventListener("click", () => {
-  manuscript.value = example;
-  manuscript.focus();
-  updateControls();
-});
+for (const [id, text] of [["insert-short", shortExample], ["insert-long", longExample]]) {
+  el(id).addEventListener("click", () => {
+    manuscript.value = text;
+    manuscript.focus();
+    updateControls();
+  });
+}
 el("clear-text").addEventListener("click", () => {
   manuscript.value = "";
   manuscript.focus();

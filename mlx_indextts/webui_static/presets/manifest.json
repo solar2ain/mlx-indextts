@@ -6,5 +6,24 @@
     "温柔学姐",
     "清澈弟弟",
     "温润青年"
+  ],
+  "legacy": [
+    {
+      "version": "1.5",
+      "speaker": "温暖少女",
+      "file": "v15-温暖少女.npz",
+      "signatures": [
+        "e0e3871d8e1e51295a8e425ebaab311096409786a090e6fb04bcb9915ad8b86d",
+        "d31545b5a8ff0268af0f180c556a9f6db83434c1cebadb9abd48aec5df920860"
+      ]
+    },
+    {
+      "version": "2.0",
+      "speaker": "温暖少女",
+      "file": "v20-温暖少女.npz",
+      "signatures": [
+        "c9e8df62c59a9e3d0d9df256d331a0e924cce6500eac5e0e67516efa998d1e6a"
+      ]
+    }
   ]
 }

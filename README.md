@@ -135,9 +135,10 @@ off, each task runs in its own CLI process.
 
 Use the audio library to search and preview the 39 bundled reference recordings
 or browse the audio in `ref_audios/`. Set `--references-dir` to point to a
-different local audio folder. The default is 温暖少女. For matching 2.5
-checkpoints, five bundled presets have speaker NPZ caches ready to use. You can
-prepare, download, reuse, and delete your own NPZ files from **我的 NPZ**. These
+different local audio folder. The default is 温暖少女, with a bundled speaker
+NPZ for the matching 1.5, 2.0, and 2.5 checkpoints. Four more bundled voices
+have speaker NPZ files for 2.5. You can prepare, download, reuse, and delete
+your own NPZ files from **我的 NPZ**. These
 files stay available after restarting the WebUI and are listed for the model
 used to prepare them.
 
@@ -145,10 +146,9 @@ The studio uses the CLI for synthesis and speaker preparation. Open
 **高级合成参数** for temperature, Top-p, Top-k, repetition penalty, seed,
 segmentation, crossfade, speed, memory limit, GPT quantization, and logs. Models
 2.0 and 2.5 support named and mixed emotions, emotion strength, diffusion
-steps, and CFG. Model 2.5 also supports language, duration factor, separate
-emotion audio, and text-based emotion inference. To enable text-based emotion
-inference, install the `qwen` extra and start the UI with
-`--qwen-model /path/to/converted-qwen`.
+steps, and CFG. Model 2.5 also supports language, duration factor, and separate
+emotion audio. The playback panel lists the voice used for the current run.
+Use **短示例** or **长示例** to fill in a sample manuscript.
 
 The server reads `models/` and writes under `test_outputs/webui/` by default.
 The launch flags `--models-dir`, `--output-dir`, and `--port` override
@@ -159,6 +159,14 @@ those settings.
 Run each command from the repository root. The benchmarks use the same text,
 reference, seed, segment limit, and 200 ms interval. The 2.5 checkpoint is
 already quantized to 8-bit, and `-q 8` selects 8-bit GPT for the older models.
+
+All MLX versions precompute the speaker once by default in the benchmark.
+Model loading and speaker preparation are separate from the synthesis RTF.
+Use `--padding mlx` (default) or `--padding numpy` in `generate` or under
+**高级合成参数** in the WebUI. MLX keeps padding on the device. NumPy moves
+edge and reflection padding to the CPU to reduce peak MLX memory. The
+benchmark's `--padding both` keeps the model, NPZ, and seed fixed and reports
+each mode's synthesis RTF and peak MLX memory.
 
 ```bash
 # Convert the IndexTTS 2.5 source weights to a separate 8-bit checkpoint
@@ -171,6 +179,9 @@ already quantized to 8-bit, and `-q 8` selects 8-bit GPT for the older models.
 # Save and reuse an NPZ speaker cache
 .venv/bin/python -m mlx_indextts.cli speaker -m models/mlx-IndexTTS-2.5-8bit -r "mlx_indextts/webui_static/samples/温暖少女.mp3" -o speaker-v25.npz
 .venv/bin/python -m mlx_indextts.cli generate -m models/mlx-IndexTTS-2.5-8bit -r speaker-v25.npz -t "清晨下过一阵小雨。石板路还湿着。" --language zh --seed 42 -o output-npz.wav
+
+# Compare both padding modes across all three MLX versions
+.venv/bin/python scripts/test_benchmark.py --v25 --mlx-only -q 8 --padding both --language zh --seed 42 --max-text-tokens 96 -r "mlx_indextts/webui_static/samples/温暖少女.mp3" -t "清晨下过一阵小雨。石板路还湿着。我们沿着河边慢慢往前走。远处传来几声鸟叫。" -o test_outputs/bench-padding-modes
 
 # Benchmarks for 2.5, 2.0 q8, and all three MLX versions
 .venv/bin/python scripts/test_benchmark.py --v25-only --language zh --seed 42 --max-text-tokens 96 --interval-silence 200 -r "mlx_indextts/webui_static/samples/温暖少女.mp3" -t "清晨下过一阵小雨。石板路还湿着。我们沿着河边慢慢往前走。远处传来几声鸟叫。" -o test_outputs/bench-v25

@@ -9,6 +9,8 @@ import mlx.core as mx
 import mlx.nn as nn
 import numpy as np
 
+from mlx_indextts.models.padding import pad_time
+
 
 class WN(nn.Module):
     """WaveNet module with dilated convolutions and gated activations.
@@ -266,20 +268,12 @@ def _pad1d(x: mx.array, pad_left: int, pad_right: int, mode: str = 'reflect') ->
     if pad_left == 0 and pad_right == 0:
         return x
 
-    if mode == 'reflect':
-        length = x.shape[1]
-        if length < 2:
-            return mx.pad(x, ((0, 0), (pad_left, pad_right), (0, 0)), mode="edge")
-        # Fold indices at both ends, including when the padding spans multiple reflections.
-        period = 2 * (length - 1)
-        indices = mx.arange(-pad_left, length + pad_right) % period
-        return mx.take(x, mx.minimum(indices, period - indices), axis=1)
-    else:
-        # Zero padding
-        batch, length, channels = x.shape
-        zeros_left = mx.zeros((batch, pad_left, channels))
-        zeros_right = mx.zeros((batch, pad_right, channels))
-        return mx.concatenate([zeros_left, x, zeros_right], axis=1)
+    if mode == "reflect":
+        return pad_time(x, pad_left, pad_right, axis=1, mode="reflect")
+    batch, _, channels = x.shape
+    zeros_left = mx.zeros((batch, pad_left, channels))
+    zeros_right = mx.zeros((batch, pad_right, channels))
+    return mx.concatenate([zeros_left, x, zeros_right], axis=1)
 
 
 def _dilated_conv1d(

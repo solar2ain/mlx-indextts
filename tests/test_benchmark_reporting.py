@@ -12,8 +12,9 @@ from scripts import test_benchmark as bench
 ])
 def test_bench_parses_legacy_and_v25_rtf(line):
     result = bench.TestResult("model", "output.wav")
-    bench.parse_mlx_output(f"IndexTTS 2.5 loaded in 1.25s\n{line}", result)
+    bench.parse_mlx_output(f"IndexTTS 2.5 loaded in 1.25s\n{line}\nPeak memory: 1234.5 MiB", result)
     assert result.load_time == 1.25
+    assert result.peak_memory_mb == 1234.5
     assert (result.audio_duration, result.total_time, result.rtf) == (1.5, 3.0, 2.0)
 
 
@@ -39,3 +40,24 @@ def test_bench_labels_prequantized_weights_and_passes_controls(tmp_path, monkeyp
         "こんにちは", output, quantize="4", version="2.5", model_dir=tmp_path,
         use_speaker_cache=False,
     ).success
+
+
+def test_bench_prepares_v15_reference_and_forwards_padding(tmp_path, monkeypatch):
+    reference = tmp_path / "ref.mp3"
+    cached = tmp_path / "speaker15.npz"
+    output = tmp_path / "test.wav"
+    monkeypatch.setattr(bench, "REF_AUDIO", reference)
+
+    def prepare(path, model_dir, version):
+        assert (path, model_dir, version) == (reference, tmp_path, "1.5")
+        return cached
+
+    def run(command, **kwargs):
+        assert command[command.index("-r") + 1] == str(cached)
+        assert command[command.index("--padding") + 1] == "numpy"
+        output.touch()
+        return SimpleNamespace(returncode=0, stdout="Generated 1.50s audio in 3.00s (RTF: 2.000)", stderr="")
+
+    monkeypatch.setattr(bench, "ensure_speaker_cache", prepare)
+    monkeypatch.setattr(bench.subprocess, "run", run)
+    assert bench.run_mlx("Hello", str(output), version="1.5", model_dir=tmp_path, padding="numpy").success
