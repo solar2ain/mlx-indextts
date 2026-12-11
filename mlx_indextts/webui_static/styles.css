@@ -88,6 +88,8 @@ textarea::placeholder { color: var(--muted); }
   font-weight: 720; padding: 13px 21px; display: inline-flex; align-items: center; gap: 9px;
 }
 .primary:hover:not(:disabled) { background: #3d2aa7; }
+.play-submit { background: var(--tint); color: var(--violet); box-shadow: inset 0 0 0 1px #c9c0f4; }
+.play-submit:hover:not(:disabled) { background: #e1dbfb; }
 .triangle { width: 0; height: 0; border-block: 5px solid transparent; border-left: 8px solid currentColor; }
 .checkbox { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; line-height: 1.5; cursor: pointer; }
 input { accent-color: var(--violet); }
