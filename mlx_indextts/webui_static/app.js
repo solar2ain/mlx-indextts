@@ -300,7 +300,7 @@ function durationFactorField(label, input, field) {
     adjust(event.key === "ArrowUp" ? step : -step);
   });
   label.htmlFor = input.id;
-  const hint = localizeElement(document.createElement("small"), "数值越大，合成语音越长，语速越慢。默认值为 1.0。");
+  const hint = localizeElement(document.createElement("small"), "数值越大，合成语音越长，语速越慢。");
   hint.id = `${input.id}-hint`;
   input.setAttribute("aria-describedby", hint.id);
   container.append(label, controls, hint);

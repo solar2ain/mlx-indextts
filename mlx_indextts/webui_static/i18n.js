@@ -136,7 +136,7 @@ const english = {
   "CFG 强度": "CFG strength",
   "情绪强度": "Emotion strength",
   "模型时长倍率": "Duration factor",
-  "数值越大，合成语音越长，语速越慢。默认值为 1.0。": "Higher values make the generated speech longer and slower. The default is 1.0.",
+  "数值越大，合成语音越长，语速越慢。": "Higher values make the generated speech longer and slower.",
   "降低模型时长倍率": "Decrease duration factor",
   "提高模型时长倍率": "Increase duration factor",
   "GPT 量化": "GPT quantization",
