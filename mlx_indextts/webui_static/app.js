@@ -272,6 +272,41 @@ const choiceLabels = {
   mlx: "MLX · 优先速度", numpy: "NumPy · 省显存",
 };
 
+function durationFactorField(label, input, field) {
+  const container = document.createElement("div");
+  container.className = "duration-factor-field";
+  const controls = document.createElement("div");
+  controls.className = "duration-factor-controls";
+  const adjust = (delta) => {
+    const current = Number.isNaN(input.valueAsNumber) ? field.default : input.valueAsNumber;
+    input.value = Math.max(field.min, Number((current + delta).toFixed(6)));
+  };
+  const step = 0.05;
+
+  controls.append(input);
+  for (const [symbol, name, delta] of [
+    ["+", "提高模型时长倍率", step], ["−", "降低模型时长倍率", -step],
+  ]) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = symbol;
+    localizeElement(button, name, "ariaLabel");
+    button.addEventListener("click", () => adjust(delta));
+    controls.append(button);
+  }
+  input.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    event.preventDefault();
+    adjust(event.key === "ArrowUp" ? step : -step);
+  });
+  label.htmlFor = input.id;
+  const hint = localizeElement(document.createElement("small"), "数值越大，合成语音越长，语速越慢。默认值为 1.0。");
+  hint.id = `${input.id}-hint`;
+  input.setAttribute("aria-describedby", hint.id);
+  container.append(label, controls, hint);
+  return container;
+}
+
 function renderParameters() {
   const sections = [];
   for (const group of state.options.parameters) {
@@ -299,8 +334,13 @@ function renderParameters() {
         if (field.max !== null) input.max = field.max;
         localizeElement(input, field.default, "placeholder");
       }
-      label.append(caption, input);
-      fields.append(label);
+      label.append(caption);
+      if (field.id === "duration-factor") {
+        fields.append(durationFactorField(label, input, field));
+      } else {
+        label.append(input);
+        fields.append(label);
+      }
     }
     fieldset.append(title, fields);
     sections.push(fieldset);
