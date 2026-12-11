@@ -1,6 +1,6 @@
 # MLX-IndexTTS
 
-[Simplified Chinese README](README.zh-CN.md)
+[中文](README.zh-CN.md) ｜ English
 
 IndexTTS for Apple Silicon using MLX. Zero-shot text-to-speech with voice cloning capabilities.
 
