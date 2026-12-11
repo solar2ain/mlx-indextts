@@ -1,5 +1,7 @@
 """Waveform post-processing shared by the IndexTTS versions."""
 
+from collections.abc import Callable
+
 import numpy as np
 
 from mlx_indextts.generation_options import validate_speed
@@ -61,3 +63,59 @@ def time_stretch_wsola(
 
     np.divide(output, norm, out=output, where=norm > 1e-8)
     return output
+
+
+def pcm16_v15(waveform: np.ndarray) -> np.ndarray:
+    """Use the original IndexTTS 1.5 scaling for playback and file output."""
+    return (waveform * 32767).astype(np.int16)
+
+
+class LiveAudio:
+    """Emit joined chunks and retain the same samples for the output file."""
+
+    def __init__(
+        self,
+        on_audio: Callable[[np.ndarray], None],
+        sample_rate: int,
+        pause_ms: int,
+        overlap_ms: int,
+        speed: float = 1.0,
+    ) -> None:
+        self.on_audio = on_audio
+        self.sample_rate = sample_rate
+        self.speed = speed
+        self.pause_samples = max(0, int(sample_rate * pause_ms / 1000))
+        self.overlap = 0 if self.pause_samples else max(0, int(sample_rate * overlap_ms / 1000))
+        self.tail = np.empty(0, dtype=np.float32)
+        self.parts: list[np.ndarray] = []
+
+    def _emit(self, waveform: np.ndarray) -> None:
+        if waveform.size:
+            self.parts.append(waveform)
+            self.on_audio(waveform)
+
+    def add(self, waveform: np.ndarray) -> None:
+        waveform = np.asarray(waveform, dtype=np.float32).reshape(-1)
+        if not waveform.size:
+            return
+        if self.speed != 1.0:
+            waveform = time_stretch_wsola(waveform, self.speed, sample_rate=self.sample_rate)
+        if self.pause_samples and self.parts:
+            waveform = np.concatenate((np.zeros(self.pause_samples, dtype=np.float32), waveform))
+        if self.tail.size:
+            if self.tail.size == self.overlap and waveform.size >= self.overlap:
+                fade = np.linspace(0.0, 1.0, self.overlap, dtype=np.float32)
+                mixed = self.tail * (1.0 - fade) + waveform[:self.overlap] * fade
+                waveform = np.concatenate((mixed, waveform[self.overlap:]))
+            else:
+                waveform = np.concatenate((self.tail, waveform))
+        if self.overlap:
+            self.tail = waveform[-self.overlap:]
+            waveform = waveform[:-self.overlap]
+        self._emit(waveform)
+
+    def finish(self) -> np.ndarray:
+        self._emit(self.tail)
+        if not self.parts:
+            raise RuntimeError("No audio generated")
+        return np.concatenate(self.parts)

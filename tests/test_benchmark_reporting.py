@@ -1,0 +1,41 @@
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from scripts import test_benchmark as bench
+
+
+@pytest.mark.parametrize("line", [
+    "Generated 1.50s audio in 3.00s (RTF: 2.000)",
+    "IndexTTS 2.5 generated 1.50s in 3.00s (RTF 2.000, language=zh)",
+])
+def test_bench_parses_legacy_and_v25_rtf(line):
+    result = bench.TestResult("model", "output.wav")
+    bench.parse_mlx_output(f"IndexTTS 2.5 loaded in 1.25s\n{line}", result)
+    assert result.load_time == 1.25
+    assert (result.audio_duration, result.total_time, result.rtf) == (1.5, 3.0, 2.0)
+
+
+def test_bench_labels_prequantized_weights_and_passes_controls(tmp_path, monkeypatch):
+    (tmp_path / "model_manifest.json").write_text('{"quantization": {"bits": 8}}')
+    output = str(tmp_path / "test.wav")
+
+    def fake_cli(command, **kwargs):
+        assert command[1:4] == ["-m", "mlx_indextts.cli", "generate"]
+        assert "--quantize" not in command
+        assert command[command.index("--language") + 1] == "ja"
+        assert command[command.index("--max-text-tokens") + 1] == "16"
+        Path(output).touch()
+        return SimpleNamespace(returncode=0, stdout="IndexTTS 2.5 generated 1.50s in 3.00s (RTF 2.000, language=ja)", stderr="")
+
+    monkeypatch.setattr(bench.subprocess, "run", fake_cli)
+    result = bench.run_mlx(
+        "こんにちは", output, version="2.5", model_dir=tmp_path, use_speaker_cache=False,
+        language="ja", seed=42, max_text_tokens=16,
+    )
+    assert result.success and result.rtf == 2.0 and result.name == "MLX v2.5 q8"
+    assert not bench.run_mlx(
+        "こんにちは", output, quantize="4", version="2.5", model_dir=tmp_path,
+        use_speaker_cache=False,
+    ).success

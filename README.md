@@ -188,7 +188,8 @@ Common options:
   --temperature      Sampling temperature (default: 1.0 for v1.5, 0.8 for v2.0)
   --seed, -s         Random seed for reproducibility
   -v, --verbose      Verbose output
-  -p, --play         Play audio after generation
+  -p, --play         Play each completed segment while the next one generates
+  --quiet            Suppress loading and generation progress
   --quantize, -q     Runtime quantization: 4, 8, or fp32
 
 v2.0 only:
@@ -226,6 +227,16 @@ v2.0 only:
 
 Mixed emotions: `--emotion "happy:0.6,sad:0.4"`
 
+## Live playback and progress
+
+`generate --play` plays each completed segment in the background and saves the
+same joined waveform to the output file. It uses `afplay` on macOS and `aplay`
+on Linux. Use `--max-text-tokens` to control segment length. With
+`--interval-silence 0`, the player retains the overlap tail until the next
+segment is ready. Live playback applies `--speed` to each segment as it arrives.
+Loading and segment progress are shown by default. Use `--verbose` for detailed
+diagnostics and timing or `--quiet` to suppress progress.
+
 ## Performance
 
 | Metric | v1.5 | v2.0 |
@@ -233,6 +244,19 @@ Mixed emotions: `--emotion "happy:0.6,sad:0.4"`
 | RTF (M2 Max) | ~0.5 | ~1.3 |
 | Load time (.wav) | ~0.3s | ~9s |
 | Load time (.npz) | ~0.3s | ~1.5s |
+
+Run the synthesis benchmark with the same text, reference, and seed:
+
+```bash
+uv run --extra v25 python scripts/test_benchmark.py --v25-only \
+    --chinese-only --seed 42 --max-text-tokens 40
+```
+
+Use `--v25 --mlx-only` to include 1.5, 2.0, and 2.5. The benchmark reports model load
+time and synthesis time separately. RTF is synthesis time divided by audio duration. Use
+`--v25-model` to select other converted weights. A prequantized model is measured
+at its stored bit width. Supply an unquantized model directory to compare runtime
+quantization widths with `--quantize-test`.
 
 ## License
 

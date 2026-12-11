@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import time
 import warnings
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -18,7 +18,7 @@ import torch
 import torchaudio
 from omegaconf import OmegaConf
 
-from mlx_indextts.audio import time_stretch_wsola
+from mlx_indextts.audio import LiveAudio, time_stretch_wsola
 from mlx_indextts.generate import compress_silence, crossfade_segments
 from mlx_indextts.generation_options import validate_speed
 from mlx_indextts.generate_v2 import (
@@ -116,6 +116,7 @@ class IndexTTSv25(IndexTTSv2):
         quantize_bits: int | None = None,
         qwen_model_path: str = DEFAULT_QWEN_EMOTION_MODEL,
         use_gpt_latent: bool = False,
+        load_progress: Callable[[str], None] | None = None,
     ) -> None:
         if memory_limit_gb is None:
             configure_mlx_runtime()
@@ -153,14 +154,14 @@ class IndexTTSv25(IndexTTSv2):
         self.last_generation_info: dict[str, Any] = {}
 
         self._load_emotion_matrices()
-        self._init_mlx_models_v25()
+        self._init_mlx_models_v25(load_progress)
         self.text_frontend = IndexTTS25TextFrontend(self.model_dir)
         glossary = self.model_dir / "glossary.yaml"
         if glossary.is_file():
             self.text_frontend.normalizer.load_glossary(glossary)
         self._init_mel_config()
 
-    def _init_mlx_models_v25(self) -> None:
+    def _init_mlx_models_v25(self, progress: Callable[[str], None] | None = None) -> None:
         from mlx_indextts.config import IndexTTSConfig
         from mlx_indextts.models.bigvgan_v2 import BigVGANV2, BigVGANV2Config
         from mlx_indextts.models.codec_v25 import EnhancedCodecV25
@@ -169,6 +170,8 @@ class IndexTTSv25(IndexTTSv2):
 
         config = IndexTTSConfig.from_omegaconf(self.cfg)
         config.version = 2.5
+        if progress:
+            progress("[1/4] Loading GPT weights")
         self.gpt = UnifiedVoiceV25(config)
 
         saved_quantization = self.manifest.get("quantization")
@@ -183,6 +186,8 @@ class IndexTTSv25(IndexTTSv2):
                 raise ValueError("quantize_bits must be 4, 8, or None")
             nn.quantize(self.gpt.gpt, bits=self.quantize_bits, group_size=64)
 
+        if progress:
+            progress("[2/4] Loading EnhancedCodec weights")
         codec_cfg = self.cfg.semantic_codec
         self.semantic_codec_mlx = EnhancedCodecV25(
             codebook_size=int(codec_cfg.get("codebook_size", 8192)),
@@ -198,6 +203,8 @@ class IndexTTSv25(IndexTTSv2):
         )
         self.semantic_codec_mlx.eval()
 
+        if progress:
+            progress("[3/4] Loading S2Mel weights")
         s2mel_config = OmegaConf.to_container(self.cfg.s2mel, resolve=True)
         self.s2mel_mlx = create_s2mel_from_config(s2mel_config)
         self.s2mel_mlx.load_weights(
@@ -206,6 +213,8 @@ class IndexTTSv25(IndexTTSv2):
         )
         self.s2mel_mlx.eval()
 
+        if progress:
+            progress("[4/4] Loading BigVGAN weights")
         self.bigvgan_mlx = BigVGANV2(BigVGANV2Config())
         self.bigvgan_mlx.load_weights(
             str(self.model_dir / "bigvgan.safetensors"),
@@ -500,6 +509,8 @@ class IndexTTSv25(IndexTTSv2):
         text_normalization: bool = True,
         seed: int | None = None,
         speed: float = 1.0,
+        progress: Callable[[str], None] | None = None,
+        verbose: bool = False,
     ) -> Iterator[StreamChunk]:
         if not text or not text.strip():
             raise ValueError("text must not be empty")
@@ -562,8 +573,14 @@ class IndexTTSv25(IndexTTSv2):
             int(self.sample_rate * max(0, interval_silence) / 1000),
             dtype=np.float32,
         )
+        if verbose:
+            print(f"Language: {prepared.language}, segments: {segment_count}, seed: {seed}")
+        total_gpt_time = 0.0
         for index, token_ids in enumerate(prepared.token_ids):
+            if progress:
+                progress(f"Generating segment {index + 1}/{segment_count}")
             text_tokens = mx.array([token_ids], dtype=mx.int32)
+            gpt_started = time.perf_counter() if verbose else None
             codes = self._generate_semantic_codes(
                 conditioning,
                 text_tokens,
@@ -576,6 +593,10 @@ class IndexTTSv25(IndexTTSv2):
             )
             if not codes:
                 raise RuntimeError(f"no semantic codes generated for segment {index + 1}")
+            if gpt_started is not None:
+                gpt_time = time.perf_counter() - gpt_started
+                total_gpt_time += gpt_time
+                print(f"  Segment {index + 1}: {len(codes)} semantic codes in {gpt_time:.2f}s")
             audio = self._synthesize_segment(
                 text_tokens=text_tokens,
                 codes=codes,
@@ -591,6 +612,8 @@ class IndexTTSv25(IndexTTSv2):
                 audio = time_stretch_wsola(audio, rate=speed, sample_rate=self.sample_rate)
             if silence.size and index < segment_count - 1:
                 audio = np.concatenate([audio, silence])
+            if progress:
+                progress(f"Segment {index + 1}/{segment_count} ready")
             yield StreamChunk(
                 audio=audio,
                 sample_rate=self.sample_rate,
@@ -599,6 +622,8 @@ class IndexTTSv25(IndexTTSv2):
                 completed=index == segment_count - 1,
                 resolved_language=prepared.language,
             )
+        if verbose:
+            print(f"  GPT gen: {total_gpt_time:.2f}s")
 
     def generate(
         self,
@@ -608,25 +633,31 @@ class IndexTTSv25(IndexTTSv2):
         *,
         segment_overlap_ms: int = 50,
         verbose: bool = False,
+        on_audio: Callable[[np.ndarray], None] | None = None,
         **options: Any,
     ) -> np.ndarray:
         start = time.perf_counter()
-        chunks = list(self.stream(text, reference_audio, **options))
-        if not chunks:
-            raise RuntimeError("no audio generated")
         interval_silence = int(options.get("interval_silence", 200))
-        if len(chunks) == 1:
-            audio = chunks[0].audio
-        elif interval_silence <= 0 and segment_overlap_ms > 0:
-            audio = np.asarray(
-                crossfade_segments(
-                    [mx.array(chunk.audio) for chunk in chunks],
-                    self.sample_rate,
-                    segment_overlap_ms,
-                )
-            )
+        stream = self.stream(text, reference_audio, verbose=verbose, **options)
+        if on_audio:
+            # The stream already applies speed and appends each inter-segment pause.
+            overlap_ms = segment_overlap_ms if interval_silence <= 0 else 0
+            live = LiveAudio(on_audio, self.sample_rate, 0, overlap_ms)
+            for chunk in stream:
+                live.add(chunk.audio)
+            audio = live.finish()
         else:
-            audio = np.concatenate([chunk.audio for chunk in chunks])
+            chunks = list(stream)
+            if not chunks:
+                raise RuntimeError("no audio generated")
+            if len(chunks) == 1:
+                audio = chunks[0].audio
+            elif interval_silence <= 0 and segment_overlap_ms > 0:
+                audio = np.asarray(crossfade_segments(
+                    [mx.array(chunk.audio) for chunk in chunks], self.sample_rate, segment_overlap_ms
+                ))
+            else:
+                audio = np.concatenate([chunk.audio for chunk in chunks])
         audio = np.asarray(audio, dtype=np.float32)
         if output_path:
             import soundfile as sf
@@ -640,7 +671,7 @@ class IndexTTSv25(IndexTTSv2):
             rtf = elapsed / duration if duration else float("inf")
             print(
                 f"IndexTTS 2.5 generated {duration:.2f}s in {elapsed:.2f}s "
-                f"(RTF {rtf:.3f}, language={chunks[0].resolved_language})"
+                f"(RTF {rtf:.3f}, language={self.last_generation_info.get('resolved_language', options.get('language', 'auto'))})"
             )
         return audio
 
