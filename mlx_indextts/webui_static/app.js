@@ -271,21 +271,57 @@ const choiceLabels = {
   fp32: "模型默认", auto: "自动", verbose: "详细", normal: "标准", quiet: "安静",
   mlx: "MLX · 优先速度", numpy: "NumPy · 省显存",
 };
+const parameterSteps = {
+  speed: 0.05,
+  "interval-silence": 50,
+  "segment-overlap": 10,
+  "max-text-tokens": 10,
+  "max-tokens": 50,
+  temperature: 0.05,
+  "top-p": 0.01,
+  "top-k": 5,
+  "repetition-penalty": 0.5,
+  "memory-limit": 0.5,
+  "cfg-rate": 0.05,
+  "emo-alpha": 0.05,
+  "duration-factor": 0.05,
+};
+const parameterHints = {
+  speed: "数值越大，语速越快。",
+  "duration-factor": "数值越大，合成语音越长，语速越慢。",
+};
 
-function durationFactorField(label, input, field) {
+function parameterStartValue(field) {
+  if (typeof field.default === "number") return field.default;
+  const version = currentModel()?.version;
+  if (field.id === "temperature") return version === "1.5" ? 1 : 0.8;
+  if (field.id === "max-tokens") return version === "1.5" ? 800 : 1500;
+  if (field.id === "memory-limit") return version === "2.0" ? 12 : 8;
+  return field.min;
+}
+
+function numericField(label, input, field) {
+  input.type = "number";
+  input.step = field.integer ? "1" : "any";
+  input.min = field.min;
+  if (field.max != null) input.max = field.max;
+  localizeElement(input, field.default, "placeholder");
+  label.htmlFor = input.id;
   const container = document.createElement("div");
-  container.className = "duration-factor-field";
+  container.className = "numeric-field";
   const controls = document.createElement("div");
-  controls.className = "duration-factor-controls";
+  controls.className = "numeric-controls";
+  const step = field.step ?? parameterSteps[field.id] ?? 1;
   const adjust = (delta) => {
-    const current = Number.isNaN(input.valueAsNumber) ? field.default : input.valueAsNumber;
-    input.value = Math.max(field.min, Number((current + delta).toFixed(6)));
+    const current = Number.isNaN(input.valueAsNumber) ? parameterStartValue(field) : input.valueAsNumber;
+    const max = input.max === "" ? Infinity : Number(input.max);
+    input.value = Math.min(max, Math.max(field.min, Number((current + delta).toFixed(6))));
   };
-  const step = 0.05;
 
   controls.append(input);
+  const target = message([field.label]);
   for (const [symbol, name, delta] of [
-    ["+", "提高模型时长倍率", step], ["−", "降低模型时长倍率", -step],
+    ["+", message`增加${target}`, step], ["−", message`减少${target}`, -step],
   ]) {
     const button = document.createElement("button");
     button.type = "button";
@@ -299,11 +335,13 @@ function durationFactorField(label, input, field) {
     event.preventDefault();
     adjust(event.key === "ArrowUp" ? step : -step);
   });
-  label.htmlFor = input.id;
-  const hint = localizeElement(document.createElement("small"), "数值越大，合成语音越长，语速越慢。");
-  hint.id = `${input.id}-hint`;
-  input.setAttribute("aria-describedby", hint.id);
-  container.append(label, controls, hint);
+  container.append(label, controls);
+  if (parameterHints[field.id]) {
+    const hint = localizeElement(document.createElement("small"), parameterHints[field.id]);
+    hint.id = `${input.id}-hint`;
+    input.setAttribute("aria-describedby", hint.id);
+    container.append(hint);
+  }
   return container;
 }
 
@@ -324,22 +362,14 @@ function renderParameters() {
       const input = document.createElement(field.choices ? "select" : "input");
       input.id = `parameter-${field.id}`;
       input.setAttribute("aria-labelledby", caption.id);
+      label.append(caption);
       if (field.choices) {
         for (const choice of field.choices) input.append(localizeElement(new Option("", choice), choiceLabels[choice] || choice));
         input.value = field.default;
-      } else {
-        input.type = "number";
-        input.step = field.integer ? "1" : "any";
-        input.min = field.min;
-        if (field.max !== null) input.max = field.max;
-        localizeElement(input, field.default, "placeholder");
-      }
-      label.append(caption);
-      if (field.id === "duration-factor") {
-        fields.append(durationFactorField(label, input, field));
-      } else {
         label.append(input);
         fields.append(label);
+      } else {
+        fields.append(numericField(label, input, field));
       }
     }
     fieldset.append(title, fields);
@@ -351,13 +381,7 @@ function renderParameters() {
     label.append(localizeElement(document.createElement("span"), emotionLabels[name]));
     const input = document.createElement("input");
     input.id = `weight-${name}`;
-    input.type = "number";
-    input.min = 0;
-    input.max = 1;
-    input.step = "any";
-    input.placeholder = "0";
-    label.append(input);
-    return label;
+    return numericField(label, input, { label: emotionLabels[name], min: 0, max: 1, default: 0, step: 0.05 });
   }));
   const audio = el("emotion-reference");
   audio.replaceChildren(localizeElement(new Option("", ""), "选择内置参考音色"));
@@ -367,7 +391,7 @@ function renderParameters() {
 function updateEmotion() {
   const mode = el("emotion").value;
   el("emotion-mix").hidden = mode !== "mix";
-  for (const input of el("emotion-mix").querySelectorAll("input")) input.disabled = mode !== "mix";
+  for (const control of el("emotion-mix").querySelectorAll("input, button")) control.disabled = mode !== "mix";
   el("emotion-audio-field").hidden = mode !== "audio";
 }
 
@@ -380,6 +404,7 @@ function updateModelSettings() {
       (section.dataset.group === "v25" && version !== "2.5");
   }
   const quantize = el("parameter-quantize");
+  el("parameter-max-tokens").max = selected?.maxMelTokens ?? "";
   if (selected?.quantize) quantize.value = String(selected.quantize);
   else if (quantize.disabled) quantize.value = "fp32";
   quantize.disabled = Boolean(selected?.quantize);

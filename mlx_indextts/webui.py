@@ -52,6 +52,7 @@ class Model:
     version: str
     quantize_bits: int | None
     revision: str | None
+    max_mel_tokens: int | None = None
 
 
 @dataclass(frozen=True)
@@ -121,7 +122,11 @@ def discover_models(root: Path) -> dict[str, Model]:
                 manifest = json.loads((path / "model_manifest.json").read_text()) if version == "2.5" else {}
                 bits = (manifest.get("quantization") or {}).get("bits") or config.get("quantize_bits")
                 revision = manifest.get("source_revision") if version == "2.5" else legacy_preset_signature(path, version)
-                found[path.name] = Model(path.resolve(), version, bits, revision)
+                gpt = config.get("gpt")
+                max_mel_tokens = gpt.get("max_mel_tokens") if isinstance(gpt, dict) else None
+                if type(max_mel_tokens) is not int or max_mel_tokens < 1:
+                    max_mel_tokens = None
+                found[path.name] = Model(path.resolve(), version, bits, revision, max_mel_tokens)
             except (OSError, ValueError):
                 continue
     return dict(sorted(found.items(), key=lambda item: item[1].version, reverse=True))
@@ -491,6 +496,7 @@ class Handler(BaseHTTPRequestHandler):
             self.reply_json({
                 "models": [
                     {"id": label, "version": model.version, "quantize": model.quantize_bits,
+                     "maxMelTokens": model.max_mel_tokens,
                      "presets": [
                          key for version, revision, key in app.presets
                          if (version, revision) == (model.version, model.revision)
