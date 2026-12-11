@@ -5,8 +5,10 @@ from __future__ import annotations
 import base64
 import json
 import mimetypes
+import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import unicodedata
@@ -38,6 +40,7 @@ STATIC_FILES = {
     "/": "index.html",
     "/styles.css": "styles.css",
     "/app.js": "app.js",
+    "/i18n.js": "i18n.js",
     "/favicon.png": "favicon.png",
 }
 MIME_TYPES = {".wav": "audio/wav", ".npz": "application/octet-stream"}
@@ -67,6 +70,25 @@ class Job:
     name: str = ""
     lines: deque[str] = field(default_factory=lambda: deque(maxlen=120))
     status: str = "running"
+    process: subprocess.Popen | None = field(default=None, repr=False)
+    output_ready: bool = False
+
+
+def stop_process(process: subprocess.Popen, sig: signal.Signals = signal.SIGTERM) -> None:
+    """Stop the generation worker and any system playback it started."""
+    try:
+        os.killpg(process.pid, sig)
+    except ProcessLookupError:
+        pass
+    try:
+        process.wait(timeout=2)
+    except subprocess.TimeoutExpired:
+        pass
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    process.wait()
 
 
 def legacy_preset_signature(model_dir: Path, version: str) -> str | None:
@@ -109,6 +131,13 @@ def discover_samples(local_root: Path) -> dict[str, Sample]:
     bundled = ASSETS / "samples"
     samples = {identifier: Sample(name, bundled / file) for identifier, (name, file) in SAMPLES.items()}
     names = {unicodedata.normalize("NFC", sample.path.stem) for sample in samples.values()}
+    try:
+        ignored_names = {
+            unicodedata.normalize("NFC", name.strip())
+            for name in (local_root / ".webui-ignore").read_text(encoding="utf-8").splitlines()
+        }
+    except (OSError, UnicodeError):
+        ignored_names = set()
     for directory, local in ((bundled, False), (local_root, True)):
         if not directory.is_dir():
             continue
@@ -116,7 +145,7 @@ def discover_samples(local_root: Path) -> dict[str, Sample]:
             name = unicodedata.normalize("NFC", path.stem)
             if (
                 path.is_symlink() or not path.is_file() or path.suffix.lower() not in AUDIO_EXTENSIONS
-                or name.startswith(("output_", ".")) or name in names
+                or name.startswith(("output_", ".")) or name in names or (local and name in ignored_names)
             ):
                 continue
             identifier = sha256(name.encode()).hexdigest()[:18]
@@ -184,12 +213,7 @@ class WebUI:
     def stop_resident(self) -> None:
         if self.resident is not None:
             if self.resident.poll() is None:
-                self.resident.terminate()
-                try:
-                    self.resident.wait(timeout=2)
-                except subprocess.TimeoutExpired:
-                    self.resident.kill()
-                    self.resident.wait()
+                stop_process(self.resident)
             if self.resident.stdin is not None:
                 try:
                     self.resident.stdin.close()
@@ -202,10 +226,22 @@ class WebUI:
         self.resident_model = None
 
     def active(self) -> bool:
-        return any(job.status == "running" for job in self.jobs.values())
+        return any(job.status in {"running", "stopping"} for job in self.jobs.values())
+
+    def stop_job(self, identifier: str) -> None:
+        with self.lock:
+            job = self.jobs.get(identifier)
+            if job is None:
+                raise FileNotFoundError("找不到这个合成任务。")
+            if job.status == "running" and job.process is not None:
+                job.status = "stopping"
+                stop_process(job.process, signal.SIGINT)
 
     def launch(self, command: list[str], job: Job, resident: bool) -> subprocess.Popen:
-        settings = dict(stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
+        settings = dict(
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, encoding="utf-8", errors="replace", start_new_session=True,
+        )
         if not resident:
             self.stop_resident()
             return subprocess.Popen([sys.executable, "-u", "-m", "mlx_indextts.cli", *command], **settings)
@@ -279,6 +315,7 @@ class WebUI:
                 shutil.rmtree(directory)
                 raise
             self.jobs[job.id] = job
+            job.process = process
             Thread(target=self.collect, args=(process, job, resident), daemon=True).start()
             return job
 
@@ -348,24 +385,30 @@ class WebUI:
             if line.strip():
                 with self.lock:
                     job.lines.append(line.strip()[:1000])
+                    if job.action == "generate" and line.startswith("Audio saved"):
+                        job.output_ready = True
         if not resident:
             process.stdout.close()
             code = process.wait()
         succeeded = code == 0 and job.output.is_file()
-        if succeeded and job.action == "speaker":
-            try:
-                temporary = job.output.with_suffix(".json.tmp")
-                temporary.write_text(json.dumps({"name": job.name, "model": job.model}, ensure_ascii=False))
-                temporary.replace(job.output.with_suffix(".json"))
-            except OSError as exc:
-                succeeded = False
-                job.lines.append(str(exc))
         with self.lock:
-            if resident:
+            if job.status == "stopping":
+                job.status = "cancelled"
+            else:
+                if succeeded and job.action == "speaker":
+                    try:
+                        temporary = job.output.with_suffix(".json.tmp")
+                        temporary.write_text(json.dumps({"name": job.name, "model": job.model}, ensure_ascii=False))
+                        temporary.replace(job.output.with_suffix(".json"))
+                    except OSError as exc:
+                        succeeded = False
+                        job.lines.append(str(exc))
+                job.status = "done" if succeeded else "failed"
+            if resident and self.resident is process:
                 self.resident_model = job.model if loaded else None
                 if process.poll() is not None:
                     self.stop_resident()
-            job.status = "done" if succeeded else "failed"
+            job.process = None
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -472,13 +515,13 @@ class Handler(BaseHTTPRequestHandler):
                 if job and not match[2]:
                     payload = {
                         "status": job.status, "lines": list(job.lines), "residentModel": app.resident_model,
-                        "voice": job.name,
+                        "voice": job.name, "outputReady": job.output_ready,
                     }
             if not job:
                 self.send_error(HTTPStatus.NOT_FOUND)
             elif not match[2]:
                 self.reply_json(payload)
-            elif job.status == "done":
+            elif job.status == "done" or (job.status == "cancelled" and job.output_ready):
                 self.file(job.output, download=url.query == "download=1")
             else:
                 self.send_error(HTTPStatus.NOT_FOUND)
@@ -497,6 +540,8 @@ class Handler(BaseHTTPRequestHandler):
                     app.stop_resident()
             elif match := re.fullmatch(r"/api/caches/([0-9a-f]{32})", self.path):
                 app.remove_cache(match[1])
+            elif match := re.fullmatch(r"/api/jobs/([0-9a-f]{32})", self.path):
+                app.stop_job(match[1])
             else:
                 raise FileNotFoundError("找不到资源。")
         except FileNotFoundError as exc:
@@ -561,4 +606,8 @@ def webui_command(args) -> None:
         except KeyboardInterrupt:
             pass
         finally:
-            app.stop_resident()
+            with app.lock:
+                for job in app.jobs.values():
+                    if job.process is not None and job.process is not app.resident:
+                        stop_process(job.process)
+                app.stop_resident()

@@ -27,7 +27,7 @@ NUMBERS = (
     ("top-k", "Top-k", "sampling", 0, True, 30, None),
     ("repetition-penalty", "重复惩罚", "sampling", .000001, False, 10, None),
     ("seed", "随机种子", "sampling", 0, True, "随机", 2**32 - 1),
-    ("memory-limit", "内存上限（GiB）", "runtime", 0, False, "由模型决定", None),
+    ("memory-limit", "MLX 计算内存目标（GiB）", "runtime", 0, False, "由模型决定", None),
     ("diffusion-steps", "扩散步数", "acoustics", 1, True, 25, None),
     ("cfg-rate", "CFG 强度", "acoustics", 0, False, .7, None),
     ("emo-alpha", "情绪强度", "acoustics", 0, False, .6, 1),
@@ -74,6 +74,11 @@ def arguments(data: dict, version: str, *, speaker: bool = False) -> list[str]:
         if not valid_type or not isfinite(value) or value < low or (high is not None and value > high):
             raise ValueError(f"{label}超出范围。")
         args.extend([f"--{key}", str(value)])
+    cache_limit = data.get("cache-limit")
+    if cache_limit is not None:
+        if type(cache_limit) not in (int, float) or not isfinite(cache_limit) or cache_limit < 0:
+            raise ValueError("MLX 缓存上限超出范围。")
+        args.extend(["--cache-limit", str(cache_limit)])
     if speaker:
         return args
     for key, (label, group, choices, default) in CHOICES.items():

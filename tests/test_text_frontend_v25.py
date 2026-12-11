@@ -13,6 +13,7 @@ from mlx_indextts.text_frontend_v25 import (
     resolve_v25_language,
     split_text_by_tokens,
 )
+from mlx_indextts.tokenizer import TextTokenizer
 from mlx_indextts.tokenizer_v25 import IndexTTS25Tokenizer
 
 
@@ -149,3 +150,28 @@ def test_oversized_pronunciation_annotation_is_rejected_before_gpt():
             language="zh",
             text_position_capacity=64,
         )
+
+
+@pytest.mark.parametrize(
+    ("text", "budget", "first"),
+    [
+        ("甲乙。丙丁戊，己庚辛壬。癸子。", 8, "甲乙。"),
+        ("甲乙丙，丁戊己。", 6, "甲乙丙，"),
+        ("甲乙，丙丁戊。", 8, "甲乙，丙丁戊。"),
+        ("甲乙。』丙丁，戊己。", 8, "甲乙。』"),
+    ],
+)
+def test_split_prefers_sentence_endings_and_preserves_text(text, budget, first):
+    legacy = TextTokenizer.__new__(TextTokenizer)
+    segments_legacy = ["".join(group) for group in legacy.split_segments(list(text), budget)]
+    segments_v25 = split_text_by_tokens(
+        text,
+        tokenizer=_CharacterTokenizer(),
+        max_tokens=budget + len("<|zh|> "),
+        language_prefix="<|zh|> ",
+    )
+
+    for groups in (segments_legacy, segments_v25):
+        assert groups[0] == first
+        assert "".join(groups) == text
+        assert all(len(group) <= budget for group in groups)

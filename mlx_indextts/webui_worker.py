@@ -6,6 +6,7 @@ import sys
 import traceback
 
 from mlx_indextts import cli
+from mlx_indextts.performance import configure_mlx_runtime
 
 DONE = "mlx-indextts-job:"
 
@@ -16,8 +17,10 @@ class ResidentEngine:
         self.engine = None
 
     def __call__(self, version, model, options, progress):
-        key = (version, model, {name: value for name, value in options.items() if value is not None})
+        load_options = {name: value for name, value in options.items() if name != "cache_limit_gb" and value is not None}
+        key = (version, model, load_options)
         if self.engine is not None and self.key == key:
+            configure_mlx_runtime(memory_limit_gb=0, cache_limit_gb=options.get("cache_limit_gb"))
             print(f"Reusing resident IndexTTS {version}", flush=True)
             return self.engine
         if self.engine is not None:

@@ -2,6 +2,7 @@
 
 import argparse
 from contextlib import nullcontext, redirect_stdout
+from math import isfinite
 import os
 import sys
 import time
@@ -14,6 +15,7 @@ from mlx_indextts.model_version import (
     detect_converted_version,
     detect_source_version,
 )
+from mlx_indextts.performance import DEFAULT_CACHE_CAP_GB
 
 
 def detect_pytorch_version(model_dir: Path) -> str:
@@ -206,6 +208,8 @@ def _generate(args, progress, load_model):
         progress(f"Loading IndexTTS {version} from {args.model}")
     started = time.perf_counter()
     model_options = {"memory_limit_gb": memory_limit, "quantize_bits": quantize_bits}
+    if args.cache_limit is not None:
+        model_options["cache_limit_gb"] = args.cache_limit
     if version == "2.5" and args.qwen_model:
         model_options["qwen_model_path"] = args.qwen_model
     tts = load_model(version, args.model, model_options, progress)
@@ -214,9 +218,10 @@ def _generate(args, progress, load_model):
         progress(f"IndexTTS {version} loaded in {time.perf_counter() - started:.2f}s")
         progress("Preparing reference audio and text")
 
-    if args.verbose:
+    if args.verbose or args.play:
         import mlx.core as mx
 
+    if args.verbose:
         mx.reset_peak_memory()
 
     player_context = nullcontext(None)
@@ -224,6 +229,8 @@ def _generate(args, progress, load_model):
         from mlx_indextts.playback import SegmentPlayer
 
         player_context = SegmentPlayer(sample_rate)
+        if progress and player_context.command:
+            progress(f"Live playback enabled ({Path(player_context.command).name}); buffering the first two audio chunks")
 
     with player_context as player:
         options = {
@@ -268,6 +275,9 @@ def _generate(args, progress, load_model):
             print(f"Peak memory: {mx.get_peak_memory() / 2**20:.2f} MiB (MLX synthesis, padding={args.padding})")
         if progress:
             progress(f"Audio saved to {args.output}")
+        if args.play:
+            # The player only consumes PCM now. Release free MLX buffers before it drains.
+            mx.clear_cache()
 
 
 def speaker_command(args, load_model=load_engine):
@@ -277,6 +287,8 @@ def speaker_command(args, load_model=load_engine):
     print(f"Using IndexTTS {version}")
     print(f"Loading model from {args.model}...")
     options = {"memory_limit_gb": args.memory_limit} if version == "1.5" or args.memory_limit is not None else {}
+    if args.cache_limit is not None:
+        options["cache_limit_gb"] = args.cache_limit
     tts = load_model(version, args.model, options, None)
     print(f"Computing speaker conditioning from {args.ref_audio}...")
     start = time.perf_counter()
@@ -290,6 +302,13 @@ def _parse_speed(value: str) -> float:
         return validate_speed(float(value))
     except ValueError as exc:
         raise argparse.ArgumentTypeError("speed must be a number between 0.5 and 2.0") from exc
+
+
+def _parse_cache_limit(value: str) -> float:
+    limit = float(value)
+    if not isfinite(limit) or limit < 0:
+        raise argparse.ArgumentTypeError("cache limit must be a finite, nonnegative number")
+    return limit
 
 
 def main(argv=None, *, load_model=None):
@@ -432,7 +451,7 @@ def main(argv=None, *, load_model=None):
         "--memory-limit",
         type=float,
         default=None,
-        help="GPU memory limit in GB (default: 8 for v1.5, 12 for v2.0)",
+        help="MLX graph memory guideline in GiB (default: 8 for v1.5, 12 for v2.0)",
     )
     generate_parser.add_argument(
         "--quantize",
@@ -525,9 +544,15 @@ def main(argv=None, *, load_model=None):
         "--memory-limit",
         type=float,
         default=8.0,
-        help="GPU memory limit in GB (default: 8.0, 0 for no limit)",
+        help="MLX graph memory guideline in GiB (default: 8)",
     )
     speaker_parser.set_defaults(func=speaker_command)
+
+    for command in (generate_parser, speaker_parser):
+        command.add_argument(
+            "--cache-limit", type=_parse_cache_limit, metavar="GIB",
+            help=f"MLX reusable buffer cache limit in GiB (default: {DEFAULT_CACHE_CAP_GB:g}, 0 disables caching)",
+        )
 
     from mlx_indextts.webui import webui_command
 

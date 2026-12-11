@@ -2,6 +2,7 @@
 
 import json
 import sys
+import time
 from types import SimpleNamespace
 
 import numpy as np
@@ -43,6 +44,8 @@ def test_play_consumes_chunks_during_generation(tmp_path, monkeypatch, capsys):
             events.append("synthesize next segment")
 
     class Player:
+        command = "test-player"
+
         def __init__(self, rate):
             assert rate == 22050
 
@@ -58,11 +61,12 @@ def test_play_consumes_chunks_during_generation(tmp_path, monkeypatch, capsys):
 
     monkeypatch.setitem(sys.modules, "mlx_indextts.generate_v25", SimpleNamespace(IndexTTSv25=Engine))
     monkeypatch.setattr(playback, "SegmentPlayer", Player)
+    monkeypatch.setattr("mlx.core.clear_cache", lambda: events.append("clear cache"))
     monkeypatch.setattr(sys, "argv", [
         "mlx-indextts", "generate", "-m", str(tmp_path), "-r", "voice.wav", "-t", "Hi", "--play",
     ])
     cli.main()
-    assert events == ["play", "chunk", "synthesize next segment", "finish"]
+    assert events == ["play", "chunk", "synthesize next segment", "clear cache", "finish"]
     stdout = capsys.readouterr().out
     for message in ("Loading GPT", "loaded in", "Generating segment 1/2", "Audio saved"):
         assert message in stdout
@@ -110,6 +114,8 @@ def test_v15_saves_the_same_pcm_it_submits(tmp_path, monkeypatch):
             return waveform
 
     class Player:
+        command = "test-player"
+
         def __init__(self, rate):
             assert rate == Engine.sample_rate
 
@@ -133,3 +139,71 @@ def test_v15_saves_the_same_pcm_it_submits(tmp_path, monkeypatch):
     saved, _ = sf.read(output, dtype="int16")
     assert all(chunk.dtype == np.int16 for chunk in events)
     np.testing.assert_array_equal(saved, np.concatenate(events))
+
+
+@pytest.mark.parametrize(
+    ("chunks", "lengths"), [([1], [1]), ([1, 2], [2]), ([1, 2, 3], [3])],
+)
+def test_player_buffers_and_coalesces_ready_chunks(chunks, lengths):
+    player = playback.SegmentPlayer(1000)
+    for value in chunks:
+        player.queue.put(np.array([value], dtype=np.int16))
+    player.queue.put(None)
+    batches = list(player._batches())
+    assert [len(batch) for batch in batches] == lengths
+    np.testing.assert_array_equal(np.concatenate(batches), chunks)
+
+
+def test_player_waits_for_second_chunk_before_starting():
+    from threading import Event, Thread
+
+    player = playback.SegmentPlayer(1000)
+    started = Event()
+    played = []
+
+    def consume():
+        for batch in player._batches():
+            played.append(batch)
+            started.set()
+
+    player.queue.put(np.array([1], dtype=np.int16))
+    worker = Thread(target=consume, daemon=True)
+    worker.start()
+    try:
+        assert not started.wait(0.03)
+        player.queue.put(np.array([2], dtype=np.int16))
+        assert started.wait(1)
+        np.testing.assert_array_equal(played[0], [1, 2])
+    finally:
+        player.queue.put(None)
+        worker.join(1)
+
+
+def test_stream_player_delivers_later_chunks_to_the_same_process(tmp_path):
+    import soundfile as sf
+
+    started = tmp_path / "started"
+    recorded = tmp_path / "recorded.pcm"
+    waveform = np.array([-.99, -.2, 0, .1, .4, .99], dtype=np.float32)
+    script = (
+        "from pathlib import Path; import sys; "
+        "first = sys.stdin.buffer.read(8); "
+        "Path(sys.argv[1]).touch(); "
+        "Path(sys.argv[2]).write_bytes(first + sys.stdin.buffer.read())"
+    )
+    player = playback.SegmentPlayer(22050)
+    player.command = sys.executable
+    player.pipe_args = ["-c", script, str(started), str(recorded)]
+    with player:
+        player.submit(waveform[:2])
+        player.submit(waveform[2:4])
+        deadline = time.monotonic() + 3
+        while not started.exists() and time.monotonic() < deadline:
+            time.sleep(.01)
+        assert started.exists()
+        player.submit(waveform[4:])
+    assert player.error is None
+    wav = tmp_path / "saved.wav"
+    sf.write(wav, waveform, 22050)
+    saved, _ = sf.read(wav, dtype="int16")
+    np.testing.assert_array_equal(np.fromfile(recorded, dtype="<i2"), saved)

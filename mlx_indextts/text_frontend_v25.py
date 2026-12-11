@@ -10,6 +10,7 @@ import re
 from dataclasses import dataclass
 from typing import Callable, Protocol
 
+from mlx_indextts.text_segmentation import boundary_priority
 from mlx_indextts.tokenizer_v25 import language_id, normalize_v25_language
 
 _PRONUNCIATION_PATTERN = re.compile(r"<([^|>\n]+)\|([^>\n]+)>")
@@ -23,7 +24,6 @@ _KANA_SEARCH = re.compile(r"[\u3040-\u309f\u30a0-\u30ff]")
 _HAN_PATTERN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]")
 _SPANISH_PATTERN = re.compile(r"[áéíóúüñ¿¡ÁÉÍÓÚÜÑ]")
 _LATIN_PATTERN = re.compile(r"[A-Za-z]")
-_PUNCTUATION_SPLIT = re.compile(r"(?<=[，。！？、；：,\.!?;:\n])")
 
 
 class TokenCounter(Protocol):
@@ -118,42 +118,38 @@ def split_text_by_tokens(
 
     prefix_tokens = tokenizer.token_count(language_prefix)
     # Reserve space for GPT's start/stop pair and the tokenizer's trailing ID.
-    budget = max(1, min(max_tokens, text_position_capacity - 3) - prefix_tokens)
-    if tokenizer.token_count(text) <= budget:
+    budget = max(prefix_tokens + 1, min(max_tokens, text_position_capacity - 3))
+    if tokenizer.token_count(language_prefix + text) <= budget:
         return [text]
 
-    chunks: list[str] = []
-    for piece, atomic in _atomic_pieces(text):
-        if atomic:
-            chunks.append(piece)
-            continue
-        for part in _PUNCTUATION_SPLIT.split(piece):
-            if not part:
-                continue
-            if tokenizer.token_count(part) <= budget:
-                chunks.append(part)
-                continue
-            current = ""
-            for character in part:
-                if current and tokenizer.token_count(current + character) > budget:
-                    chunks.append(current)
-                    current = character
-                else:
-                    current += character
-            if current:
-                chunks.append(current)
-
+    units = [
+        unit
+        for piece, atomic in _atomic_pieces(text)
+        for unit in ([piece] if atomic else piece)
+    ]
     segments: list[str] = []
-    current = ""
-    for chunk in chunks:
-        if current and tokenizer.token_count(current + chunk) > budget:
-            segments.append(current)
-            current = chunk
-        else:
-            current += chunk
-    if current:
-        segments.append(current)
-    return segments or [text]
+    start = 0
+    while start < len(units):
+        current = ""
+        end = start
+        boundaries = [0, 0, 0, 0]
+        while end < len(units):
+            candidate = current + units[end]
+            if tokenizer.token_count(language_prefix + candidate) > budget:
+                break
+            current = candidate
+            end += 1
+            if end < len(units):
+                rank = boundary_priority(current[-4:], units[end])
+                if rank:
+                    boundaries[rank] = end
+        if end < len(units):
+            # Keep a single character or protected annotation intact if it cannot be split.
+            boundaries[0] = max(end, start + 1)
+            end = next(index for index in reversed(boundaries) if index)
+        segments.append("".join(units[start:end]))
+        start = end
+    return segments
 
 
 def prepare_v25_tokens(

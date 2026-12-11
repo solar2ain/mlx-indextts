@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from math import isfinite
 
 BYTES_PER_GB = 1024 ** 3
 DEFAULT_MEMORY_CAP_GB = 96.0
-DEFAULT_CACHE_CAP_GB = 32.0
+DEFAULT_CACHE_CAP_GB = 2.0
 LARGE_UNIFIED_MEMORY_GB = 64.0
 
 
@@ -33,9 +34,11 @@ def _env_float(*names: str) -> float | None:
         if raw is None or raw.strip() == "":
             continue
         try:
-            return max(float(raw), 0.0)
+            value = float(raw)
         except ValueError:
             continue
+        if isfinite(value):
+            return max(value, 0.0)
     return None
 
 
@@ -54,9 +57,8 @@ def resolve_mlx_memory_limits(
     """Resolve MLX memory/cache limits for Apple unified-memory TTS workloads.
 
     Explicit arguments win, then environment variables, then an automatic profile.
-    The automatic profile is intentionally conservative: it only changes defaults
-    on large unified-memory systems and caps M3 Max 128GB hosts at 96GB memory /
-    32GB cache, leaving RAM for PyTorch preprocessing, audio codecs, and the OS.
+    Bound the reusable MLX buffer cache on all machines. The graph evaluation
+    memory guideline is adjusted automatically only on large-memory systems.
     """
     source = "auto"
     env_memory = _env_float("MLX_INDEXTTS_MEMORY_LIMIT_GB", "MLX_TTS_MEMORY_LIMIT_GB", "MLX_MEMORY_LIMIT_GB")
@@ -81,12 +83,12 @@ def resolve_mlx_memory_limits(
 
     if memory_limit_gb is None and total_gb >= LARGE_UNIFIED_MEMORY_GB:
         memory_limit_gb = min(DEFAULT_MEMORY_CAP_GB, total_gb * 0.75)
-    if cache_limit_gb is None and total_gb >= LARGE_UNIFIED_MEMORY_GB:
-        cache_limit_gb = min(DEFAULT_CACHE_CAP_GB, total_gb * 0.25)
+    if cache_limit_gb is None:
+        cache_limit_gb = DEFAULT_CACHE_CAP_GB
 
     return MlxMemoryLimits(
         memory_limit_gb=_normalize_limit(memory_limit_gb),
-        cache_limit_gb=_normalize_limit(cache_limit_gb),
+        cache_limit_gb=cache_limit_gb,
         source=source,
     )
 
