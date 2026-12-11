@@ -2,14 +2,14 @@
 """Benchmark audio generation for MLX and PyTorch IndexTTS.
 
 Usage:
-    uv run python scripts/test_benchmark.py                    # Default: Chinese + English
-    uv run python scripts/test_benchmark.py --quantize-test    # Quantization benchmark (fp32, 8-bit, 4-bit)
-    uv run python scripts/test_benchmark.py --emotion-test     # v2.0 emotion test
-    uv run python scripts/test_benchmark.py --speed-test       # Speed benchmark (0.75x-1.5x)
-    uv run python scripts/test_benchmark.py -t "Hello" -r voice.wav  # Custom text/audio
-    uv run python scripts/test_benchmark.py --v20-only --mlx-only    # Only MLX v2.0
-    uv run --extra v25 python scripts/test_benchmark.py --v25-only    # Only MLX v2.5
-    uv run --extra v25 python scripts/test_benchmark.py --v25 --mlx-only  # All MLX versions
+    uv run python scripts/benchmark.py                    # Default: Chinese + English
+    uv run python scripts/benchmark.py --quantize-test    # Quantization benchmark (fp32, 8-bit, 4-bit)
+    uv run python scripts/benchmark.py --emotion-test     # v2.0 emotion test
+    uv run python scripts/benchmark.py --speed-test       # Speed benchmark (0.75x-1.5x)
+    uv run python scripts/benchmark.py -t "Hello" -r voice.wav  # Custom text/audio
+    uv run python scripts/benchmark.py --v20-only --mlx-only    # Only MLX v2.0
+    uv run python scripts/benchmark.py --v25-only    # Only MLX v2.5
+    uv run python scripts/benchmark.py --v25 --mlx-only  # All MLX versions
 
 Output files will be saved to test_benchmark/ directory.
 """
@@ -447,9 +447,9 @@ def print_quantize_summary(results: List[TestResult]):
         total = f"{r.total_time:.2f}s" if r.total_time else "-"
         rtf = f"{r.rtf:.3f}" if r.rtf else "-"
         gpt = f"{r.gpt_time:.2f}s" if r.gpt_time else "-"
-        memory = f"{r.peak_memory_mb:.0f}MB" if r.peak_memory_mb else "-"
+        memory = f"{r.peak_memory_mb:.0f} MiB" if r.peak_memory_mb else "-"
 
-        print(f"{r.name:<25} {status:<8} {audio:<8} {load:<8} {total:<10} {rtf:<8} {peak:<9} {gpt:<10} {memory:<12}")
+        print(f"{r.name:<18} {status:<8} {audio:<8} {load:<8} {total:<10} {rtf:<8} {gpt:<10} {memory:<12}")
 
     print("-" * 90)
 

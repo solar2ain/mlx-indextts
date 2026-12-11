@@ -30,18 +30,25 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 git clone https://github.com/solar2ain/mlx-indextts.git
 cd mlx-indextts
 
-# IndexTTS 1.5 inference
+# Default: install dependencies for 2.5, 2.0, and 1.5
 uv sync
+```
+
+For a smaller environment, skip the default inference group. Pass
+`--no-default-groups` to `uv run` as well when using one of these environments.
+
+```bash
+# IndexTTS 1.5 inference
+uv sync --no-default-groups
 
 # IndexTTS 1.5 conversion
-uv sync --extra convert
+uv sync --no-default-groups --extra convert
 
 # IndexTTS 2.0 inference and conversion (including .npz speaker files)
-uv sync --extra v2
-
-# IndexTTS 2.5 inference and conversion
-uv sync --extra v25
+uv sync --no-default-groups --extra v2
 ```
+
+The CLI selects a checkpoint via `-m`. In the WebUI, select the model from the dropdown.
 
 ## Quick Start
 
@@ -176,6 +183,8 @@ have speaker NPZ files for 2.5. You can prepare, download, reuse, and delete
 your own NPZ files from **My NPZ files**. These
 files stay available after restarting the WebUI and are listed for the model
 used to prepare them.
+To hide local voices, list their filenames without extensions in `.webui-ignore`
+in the local reference folder, one per line.
 
 The studio uses the CLI for synthesis and speaker preparation. Open
 **Advanced settings** for temperature, Top-p, Top-k, repetition penalty, seed,
@@ -221,12 +230,12 @@ During a WebUI job, **Stop generation** stops both the worker and live playback.
 .venv/bin/python -m mlx_indextts.cli generate -m models/mlx-IndexTTS-2.5-8bit -r speaker-v25.npz -t "It rained early this morning. The stone path is still wet." --language en --seed 42 -o output-npz.wav
 
 # Compare both padding modes across all three MLX versions
-.venv/bin/python scripts/test_benchmark.py --v25 --mlx-only -q 8 --padding both --language en --seed 42 --max-text-tokens 96 -r "mlx_indextts/webui_static/samples/voice_01.wav" -t "It rained early this morning. The stone path is still wet. We walk slowly along the river. Birds call in the distance." -o test_outputs/bench-padding-modes
+.venv/bin/python scripts/benchmark.py --v25 --mlx-only -q 8 --padding both --language en --seed 42 --max-text-tokens 96 -r "mlx_indextts/webui_static/samples/voice_01.wav" -t "It rained early this morning. The stone path is still wet. We walk slowly along the river. Birds call in the distance." -o test_outputs/bench-padding-modes
 
 # Benchmarks for 2.5, 2.0 q8, and all three MLX versions
-.venv/bin/python scripts/test_benchmark.py --v25-only --language en --seed 42 --max-text-tokens 96 --interval-silence 200 -r "mlx_indextts/webui_static/samples/voice_01.wav" -t "It rained early this morning. The stone path is still wet. We walk slowly along the river. Birds call in the distance." -o test_outputs/bench-v25
-.venv/bin/python scripts/test_benchmark.py --v20-only --mlx-only -q 8 --seed 42 --max-text-tokens 96 --interval-silence 200 -r "mlx_indextts/webui_static/samples/voice_01.wav" -t "It rained early this morning. The stone path is still wet. We walk slowly along the river. Birds call in the distance." -o test_outputs/bench-v20-q8
-.venv/bin/python scripts/test_benchmark.py --v25 --mlx-only -q 8 --language en --seed 42 --max-text-tokens 96 --interval-silence 200 -r "mlx_indextts/webui_static/samples/voice_01.wav" -t "It rained early this morning. The stone path is still wet. We walk slowly along the river. Birds call in the distance." -o test_outputs/bench-all-q8
+.venv/bin/python scripts/benchmark.py --v25-only --language en --seed 42 --max-text-tokens 96 --interval-silence 200 -r "mlx_indextts/webui_static/samples/voice_01.wav" -t "It rained early this morning. The stone path is still wet. We walk slowly along the river. Birds call in the distance." -o test_outputs/bench-v25
+.venv/bin/python scripts/benchmark.py --v20-only --mlx-only -q 8 --seed 42 --max-text-tokens 96 --interval-silence 200 -r "mlx_indextts/webui_static/samples/voice_01.wav" -t "It rained early this morning. The stone path is still wet. We walk slowly along the river. Birds call in the distance." -o test_outputs/bench-v20-q8
+.venv/bin/python scripts/benchmark.py --v25 --mlx-only -q 8 --language en --seed 42 --max-text-tokens 96 --interval-silence 200 -r "mlx_indextts/webui_static/samples/voice_01.wav" -t "It rained early this morning. The stone path is still wet. We walk slowly along the river. Birds call in the distance." -o test_outputs/bench-all-q8
 ```
 
 ## Python API
@@ -357,7 +366,7 @@ audio, and system load.
 Run the synthesis benchmark with the same text, reference, and seed:
 
 ```bash
-uv run --extra v25 python scripts/test_benchmark.py --v25-only \
+uv run python scripts/benchmark.py --v25-only \
     --seed 42 --max-text-tokens 40
 ```
 

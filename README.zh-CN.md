@@ -18,10 +18,10 @@
 ```bash
 git clone https://github.com/solar2ain/mlx-indextts.git
 cd mlx-indextts
-uv sync --extra v25
+uv sync
 ```
 
-只运行 1.5 可以用 `uv sync`，转换 1.5 需要 `uv sync --extra convert`，运行或转换 2.0 使用 `uv sync --extra v2`。
+默认安装 2.5 的依赖，也能运行 1.5 和 2.0。只运行 1.5 可以用 `uv sync --no-default-groups`，转换 1.5 用 `uv sync --no-default-groups --extra convert`，运行或转换 2.0 用 `uv sync --no-default-groups --extra v2`。使用轻量环境时，`uv run` 也传入 `--no-default-groups`。CLI 用 `-m` 选择模型，WebUI 用模型下拉框选择。
 
 ## 转换与合成
 
@@ -69,7 +69,7 @@ uv run --extra v25 mlx-indextts webui --resident
 
 - 模型下拉框下方的 **MLX 缓存上限** 滑条范围为 1–8 GiB，默认 2 GiB。CLI 可用 `--cache-limit` 设置，`0` 关闭缓存。进程实际占用还包括模型权重、活跃张量和参考音频处理。
 - 开启 **常驻模型** 后，首次合成加载模型，后续复用。点击 **释放模型** 可以回收工作进程的内存。调整缓存滑条时，已加载的模型可以继续复用。
-- 音色库可以搜索、试听或使用内置的预制音色。默认使用温暖少女。自建 NPZ 可从 **我的 NPZ** 下载、复用和删除。
+- 音色库可以搜索、试听或使用内置的预制音色。默认使用温暖少女。自建 NPZ 可从 **我的 NPZ** 下载、复用和删除。要隐藏本地音色，在参考音频目录的 `.webui-ignore` 里逐行列出不带扩展名的文件名。
 - **高级合成参数** 提供温度、Top-p、Top-k、重复惩罚、随机种子、量化、分段、语速和停顿等设置。支持情绪的模型还提供扩散步数、CFG 和情绪强度。
 - **合成同时播放** 会预缓冲前两段，生成期间通过播放器播报。点击 **停止合成** 会停止工作进程和实时播放。点击或拖动顶部波形可以定位已生成的音频。
 
@@ -116,9 +116,9 @@ uv run --extra v25 mlx-indextts webui --resident
 ### Bench 命令
 
 ```bash
-uv run --extra v25 python scripts/test_benchmark.py --v25-only --language zh --seed 42 --max-text-tokens 96 --interval-silence 200 -r "mlx_indextts/webui_static/samples/温暖少女.mp3" -t "清晨下过一阵小雨。石板路还湿着。我们沿着河边慢慢往前走。远处传来几声鸟叫。" -o test_outputs/bench-v25
-uv run --extra v25 python scripts/test_benchmark.py --v20-only --mlx-only -q 8 --seed 42 --max-text-tokens 96 --interval-silence 200 -r "mlx_indextts/webui_static/samples/温暖少女.mp3" -t "清晨下过一阵小雨。石板路还湿着。我们沿着河边慢慢往前走。远处传来几声鸟叫。" -o test_outputs/bench-v20-q8
-uv run --extra v25 python scripts/test_benchmark.py --v25 --mlx-only -q 8 --padding both --language zh --seed 42 --max-text-tokens 96 --interval-silence 200 -r "mlx_indextts/webui_static/samples/温暖少女.mp3" -t "清晨下过一阵小雨。石板路还湿着。我们沿着河边慢慢往前走。远处传来几声鸟叫。" -o test_outputs/bench-padding-modes
+uv run python scripts/benchmark.py --v25-only --language zh --seed 42 --max-text-tokens 96 --interval-silence 200 -r "mlx_indextts/webui_static/samples/温暖少女.mp3" -t "清晨下过一阵小雨。石板路还湿着。我们沿着河边慢慢往前走。远处传来几声鸟叫。" -o test_outputs/bench-v25
+uv run python scripts/benchmark.py --v20-only --mlx-only -q 8 --seed 42 --max-text-tokens 96 --interval-silence 200 -r "mlx_indextts/webui_static/samples/温暖少女.mp3" -t "清晨下过一阵小雨。石板路还湿着。我们沿着河边慢慢往前走。远处传来几声鸟叫。" -o test_outputs/bench-v20-q8
+uv run python scripts/benchmark.py --v25 --mlx-only -q 8 --padding both --language zh --seed 42 --max-text-tokens 96 --interval-silence 200 -r "mlx_indextts/webui_static/samples/温暖少女.mp3" -t "清晨下过一阵小雨。石板路还湿着。我们沿着河边慢慢往前走。远处传来几声鸟叫。" -o test_outputs/bench-padding-modes
 ```
 
 ## 许可证

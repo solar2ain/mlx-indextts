@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from scripts import test_benchmark as bench
+from scripts import benchmark as bench
 
 
 @pytest.mark.parametrize("line", [
@@ -61,3 +61,14 @@ def test_bench_prepares_v15_reference_and_forwards_padding(tmp_path, monkeypatch
     monkeypatch.setattr(bench, "ensure_speaker_cache", prepare)
     monkeypatch.setattr(bench.subprocess, "run", run)
     assert bench.run_mlx("Hello", str(output), version="1.5", model_dir=tmp_path, padding="numpy").success
+
+
+def test_quantization_summary_reports_memory_and_speedup(capsys):
+    results = [
+        bench.TestResult("MLX v2.0", "full.wav", success=True, total_time=3),
+        bench.TestResult("MLX v2.0 q8", "q8.wav", success=True, total_time=2, peak_memory_mb=2048),
+    ]
+    bench.print_quantize_summary(results)
+    output = capsys.readouterr().out
+    assert "2048 MiB" in output
+    assert "8-bit vs unquantized: 1.50x" in output
