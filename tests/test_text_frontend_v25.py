@@ -127,3 +127,25 @@ def test_prepare_calls_normalizer_before_case_and_annotations():
     assert prepared.normalized_text == (
         "<|SPECIAL_TOKEN_2|>XING2<|SPECIAL_TOKEN_2|>"
     )
+
+
+def test_encoded_groups_fit_hard_position_capacity():
+    prepared = prepare_v25_tokens(
+        "你好世界" * 8,
+        tokenizer=_CharacterTokenizer(),
+        language="zh",
+        max_text_tokens_per_segment=600,
+        text_position_capacity=20,
+    )
+    assert len(prepared.segments) > 1
+    assert all(len(ids) + 2 <= 20 for ids in prepared.token_ids)
+
+
+def test_oversized_pronunciation_annotation_is_rejected_before_gpt():
+    with pytest.raises(ValueError, match="Shorten the text or pronunciation annotation"):
+        prepare_v25_tokens(
+            "<行|" + ("XING2 " * 20) + ">",
+            tokenizer=_CharacterTokenizer(),
+            language="zh",
+            text_position_capacity=64,
+        )

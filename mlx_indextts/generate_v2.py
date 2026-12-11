@@ -31,7 +31,7 @@ from omegaconf import OmegaConf
 
 from mlx_indextts.audio import LiveAudio, time_stretch_wsola
 from mlx_indextts.generate import compress_silence, crossfade_segments
-from mlx_indextts.generation_options import validate_speed
+from mlx_indextts.generation_options import validate_speed, validate_token_limits
 from mlx_indextts.model_assets import resolve_model_asset, resolve_w2v_bert
 
 
@@ -745,6 +745,7 @@ class IndexTTSv2:
             Generated audio waveform as numpy array
         """
         validate_speed(speed)
+        validate_token_limits(max_mel_tokens, max_text_tokens_per_segment, self.gpt.max_mel_tokens)
         # Set random seed if specified
         if seed is not None:
             mx.random.seed(seed)
@@ -755,7 +756,26 @@ class IndexTTSv2:
         start_time = time.perf_counter()
         sample_rate = 22050
 
-        # 1. Process reference audio (PyTorch preprocessing)
+        # 1. Tokenize text and split into segments
+        text_tokens_list = self.tokenizer.tokenize(text)
+        text_capacity = self.gpt.text_pos_embedding.emb.weight.shape[0] - 2
+        max_text_tokens_per_segment = min(max_text_tokens_per_segment, text_capacity)
+        segments = self.tokenizer.split_segments(
+            text_tokens_list,
+            max_tokens_per_segment=max_text_tokens_per_segment,
+        )
+
+        if any(len(segment) > text_capacity for segment in segments):
+            raise ValueError(f"Text segment exceeds {text_capacity} tokens. Reduce --max-text-tokens.")
+
+        if verbose:
+            total_tokens = len(text_tokens_list)
+            print(f"Text tokens: {total_tokens}, Segments: {len(segments)}")
+            if len(segments) > 1:
+                for i, seg in enumerate(segments):
+                    print(f"  Segment {i+1}: {len(seg)} tokens")
+
+        # 2. Process reference audio (PyTorch preprocessing)
         ref_data = self._process_reference_audio(reference_audio)
         spk_cond_emb_pt = ref_data['spk_cond_emb']  # PyTorch tensor
         style_pt = ref_data['style']
@@ -766,20 +786,6 @@ class IndexTTSv2:
         spk_cond_emb = mx.array(spk_cond_emb_pt.cpu().numpy())  # (1, T, 1024)
         # GPT expects NCL format: (batch, 1024, time)
         spk_cond_emb_ncl = spk_cond_emb.transpose(0, 2, 1)
-
-        # 2. Tokenize text and split into segments
-        text_tokens_list = self.tokenizer.tokenize(text)
-        segments = self.tokenizer.split_segments(
-            text_tokens_list,
-            max_tokens_per_segment=max_text_tokens_per_segment,
-        )
-
-        if verbose:
-            total_tokens = len(text_tokens_list)
-            print(f"Text tokens: {total_tokens}, Segments: {len(segments)}")
-            if len(segments) > 1:
-                for i, seg in enumerate(segments):
-                    print(f"  Segment {i+1}: {len(seg)} tokens")
 
         # 3. GPT conditioning (MLX)
         # Speaker conditioning
@@ -903,9 +909,9 @@ class IndexTTSv2:
             total_gpt_gen_time += gpt_gen_time
 
             # Warn if generation stopped due to max tokens
-            if len(mel_codes) >= max_mel_tokens - 1:
+            if len(mel_codes) >= max_mel_tokens:
                 warnings.warn(
-                    f"Generation stopped due to exceeding max_mel_tokens ({max_mel_tokens}). "
+                    f"Segment {seg_idx + 1} reached max_mel_tokens ({max_mel_tokens}) before the stop token. "
                     f"Consider reducing max_text_tokens_per_segment ({max_text_tokens_per_segment}) "
                     f"or increasing max_mel_tokens.",
                     RuntimeWarning,
