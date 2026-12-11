@@ -1,6 +1,6 @@
 # MLX-IndexTTS
 
-中文 ｜ [English](README.md)
+[English](README.md) ｜ 中文
 
 在 Apple Silicon Mac 上用 MLX 运行 IndexTTS 1.5、2.0 和 2.5。提供零样本文字转语音、参考音色复刻、CLI 和本机 WebUI。
 
