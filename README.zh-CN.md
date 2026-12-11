@@ -79,7 +79,7 @@ uv run --extra v25 mlx-indextts webui --resident
 
 | 参数 | 用途 |
 |---|---|
-| `--play` | 合成同时播放。macOS 优先用 `ffplay` 连续送入 PCM，无 `ffplay` 时使用 `afplay`。Linux 使用 `aplay`。 |
+| `--play` | 合成同时播放。macOS 优先用 `ffplay` 连续送入 PCM，无 `ffplay` 时使用 `afplay`。 |
 | `--max-text-tokens` | 每段文本 token 上限。优先在句号等句末标点处分段。 |
 | `--interval-silence` | 段间停顿，单位毫秒。设为 0 时可以交叠段落边缘。 |
 | `--padding mlx` / `--padding numpy` | MLX 优先速度，NumPy 可降低部分模型的 MLX 活跃内存。 |
