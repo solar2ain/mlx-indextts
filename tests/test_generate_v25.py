@@ -186,3 +186,34 @@ def test_length_regulator_receives_float32_codec_features():
         diffusion_steps=1, cfg_rate=0.7, duration_factor=1.0,
     )
     assert audio.shape == (6 * 256,)
+
+
+def test_cached_decoder_uses_official_mel_positions():
+    from types import SimpleNamespace
+
+    import mlx.core as mx
+
+    from mlx_indextts.generate_v25 import IndexTTSv25
+
+    positions = []
+    tokens = iter((7, 8, 2))
+
+    def positional_embedding(index):
+        positions.append(index)
+        return mx.zeros((1, 1, 4))
+
+    runtime = IndexTTSv25.__new__(IndexTTSv25)
+    runtime.gpt = SimpleNamespace(
+        start_mel_token=1,
+        stop_mel_token=2,
+        prepare_inputs=lambda *args, **kwargs: (mx.zeros((1, 3, 4)), mx.ones((1, 3), dtype=mx.int32)),
+        mel_embedding=lambda ids: mx.zeros((*ids.shape, 4)),
+        mel_pos_embedding=SimpleNamespace(get_fixed_embedding=positional_embedding),
+        generate_step=lambda *args, **kwargs: (mx.array([next(tokens)]), None, []),
+    )
+
+    assert runtime._generate_semantic_codes(
+        mx.zeros((1, 3, 4)), mx.array([[42]]), 0,
+        max_mel_tokens=4, temperature=0, top_p=.8, top_k=30, repetition_penalty=10,
+    ) == [7, 8]
+    assert positions == [0, 2, 3]

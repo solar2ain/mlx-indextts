@@ -422,8 +422,9 @@ class IndexTTSv25(IndexTTSv2):
             mx.eval(cache)
             last_token = mx.array([[token]], dtype=mx.int32)
             current_emb = self.gpt.mel_embedding(last_token)
+            # The official cached decoder counts the start token in this position.
             current_emb = current_emb + self.gpt.mel_pos_embedding.get_fixed_embedding(
-                len(generated)
+                len(generated) + 1
             )
             current_mask = mx.concatenate(
                 [current_mask, mx.ones((current_mask.shape[0], 1), dtype=mx.int32)],
