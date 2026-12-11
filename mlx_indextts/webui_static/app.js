@@ -53,7 +53,9 @@ function updateControls() {
   const selectedModel = currentModel();
   const valid = Boolean(selectedModel && state.reference && !state.busy);
   model.disabled = state.busy || !state.options?.models.length;
-  el("generate").disabled = !valid || !manuscript.value.trim();
+  const canGenerate = valid && Boolean(manuscript.value.trim());
+  el("generate").disabled = !canGenerate;
+  el("generate-play").disabled = !canGenerate;
   el("cache").disabled = !valid || state.reference.kind === "cache" ||
     (state.reference.kind === "upload" && /\.npz$/i.test(state.reference.file.name));
   el("unload").hidden = !state.residentModel;
@@ -432,7 +434,7 @@ function showWav(url, lines) {
   loadWaveform(url);
 }
 
-async function run(action) {
+async function run(action, play = false) {
   if (state.busy || !currentModel() || !state.reference) return;
   const reference = state.reference;
   const modelId = model.value;
@@ -464,7 +466,7 @@ async function run(action) {
     };
     if (action === "generate") {
       body.text = manuscript.value;
-      body.play = el("play").checked;
+      body.play = play;
       await readEmotion(body);
     }
     const { id } = await requestJSON("/api/jobs", {
@@ -545,7 +547,7 @@ form.addEventListener("invalid", (event) => {
 }, true);
 form.addEventListener("submit", (event) => {
   event.preventDefault();
-  run("generate");
+  run("generate", event.submitter?.id === "generate-play");
 });
 el("cache").addEventListener("click", () => run("speaker"));
 manuscript.addEventListener("input", updateControls);
