@@ -47,9 +47,14 @@ uv sync --extra v25
 
 ### 1. Convert Model (auto-detects version)
 
-For 2.5 model download and conversion, see the [IndexTTS 2.5 Quick Start](#indextts-25-quick-start).
+IndexTTS 2.5 uses a different tokenizer and codec from 2.0. Use a separate
+model directory and regenerate any speaker caches for the new model.
 
 ```bash
+# Download and convert IndexTTS 2.5 to 8-bit MLX weights
+uv run --extra v25 hf download IndexTeam/IndexTTS-2.5 --revision d0aa86e75bb6f3437f3831e95056fa72842d89ef --local-dir models/IndexTTS-2.5-source
+uv run --extra v25 mlx-indextts convert --model-dir models/IndexTTS-2.5-source -o models/mlx-IndexTTS-2.5-8bit --quantize 8 --dtype float16
+
 # Convert IndexTTS 1.5
 uv run mlx-indextts convert \
     --model-dir /path/to/indexTTS-1.5 \
@@ -78,6 +83,13 @@ The examples use the bundled reference `mlx_indextts/webui_static/samples/voice_
 to the path of your own reference recording.
 
 ```bash
+# v2.5
+uv run --extra v25 mlx-indextts generate \
+    -m models/mlx-IndexTTS-2.5-8bit -r "mlx_indextts/webui_static/samples/voice_01.wav" \
+    --language en --emotion calm --emo-alpha 0.65 --cfg-rate 0.65 --duration-factor 1.12 --seed 42 \
+    --max-text-tokens 55 -t "The rain stopped, and it grew quiet outside. We walked slowly along the river. A breeze moved through the leaves." \
+    -o output.wav
+
 # v1.5
 uv run mlx-indextts generate \
     -m models/mlx-indexTTS-1.5 \
@@ -100,6 +112,20 @@ uv run mlx-indextts generate \
     -o output.wav \
     --emotion calm --emo-alpha 0.65
 ```
+
+Use `--language auto` (the default) or select `zh`, `en`, `ja`, `es`, or
+`ar`. The 2.5 Python API is `from mlx_indextts import IndexTTSv25`.
+`IndexTTSv25.stream()` yields a waveform after each completed text segment.
+Use `speaker` to write a versioned `.npz` cache and pass it to `generate -r`.
+
+For 2.5 emotion control, choose an explicit `--emotion`, a separate
+`--emotion-reference-audio`, or text emotion with `--emo-text`. Text emotion
+requires the `qwen` extra and converted Qwen emotion weights supplied with
+`--qwen-model`. `--duration-factor` controls speech duration in the model.
+`--speed` changes playback speed after synthesis.
+
+The upstream weights are distributed under their own model license. See the
+[official model card](https://huggingface.co/IndexTeam/IndexTTS-2.5) for its terms.
 
 ### 3. Pre-compute Speaker (Faster Inference)
 
@@ -186,9 +212,6 @@ tensors, and reference preprocessing also contribute to process memory.
 During a WebUI job, **Stop generation** stops both the worker and live playback.
 
 ```bash
-# Convert the IndexTTS 2.5 source weights to a separate 8-bit checkpoint
-.venv/bin/python -m mlx_indextts.cli convert --model-dir models/IndexTTS-2.5-source -o models/mlx-IndexTTS-2.5-q8-test --quantize 8 --dtype float16
-
 # Segment playback using the two bundled references
 .venv/bin/python -m mlx_indextts.cli generate -m models/mlx-IndexTTS-2.5-8bit -r "mlx_indextts/webui_static/samples/voice_02.wav" -t "It rained early this morning. The stone path is still wet. We walk slowly along the river. Birds call in the distance." --language en --seed 42 --emotion calm --duration-factor 1.12 --max-text-tokens 40 --interval-silence 250 --play -o output-voice02.wav
 .venv/bin/python -m mlx_indextts.cli generate -m models/mlx-IndexTTS-2.5-8bit -r mlx_indextts/webui_static/samples/voice_01.wav -t "It rained early this morning. The stone path is still wet. We walk slowly along the river. Birds call in the distance." --language en --seed 42 --emotion calm --duration-factor 1.12 --max-text-tokens 40 --interval-silence 250 --play -o output-voice01.wav
@@ -205,41 +228,6 @@ During a WebUI job, **Stop generation** stops both the worker and live playback.
 .venv/bin/python scripts/test_benchmark.py --v20-only --mlx-only -q 8 --seed 42 --max-text-tokens 96 --interval-silence 200 -r "mlx_indextts/webui_static/samples/voice_01.wav" -t "It rained early this morning. The stone path is still wet. We walk slowly along the river. Birds call in the distance." -o test_outputs/bench-v20-q8
 .venv/bin/python scripts/test_benchmark.py --v25 --mlx-only -q 8 --language en --seed 42 --max-text-tokens 96 --interval-silence 200 -r "mlx_indextts/webui_static/samples/voice_01.wav" -t "It rained early this morning. The stone path is still wet. We walk slowly along the river. Birds call in the distance." -o test_outputs/bench-all-q8
 ```
-
-### IndexTTS 2.5 Quick Start
-
-IndexTTS 2.5 uses a different tokenizer and codec from 2.0. Use a separate
-model directory and regenerate any speaker caches for the new model.
-
-```bash
-uv sync --extra v25
-
-uv run --extra v25 hf download IndexTeam/IndexTTS-2.5 \
-    --revision d0aa86e75bb6f3437f3831e95056fa72842d89ef \
-    --local-dir models/IndexTTS-2.5-source
-uv run --extra v25 mlx-indextts convert \
-    --model-dir models/IndexTTS-2.5-source \
-    -o models/mlx-IndexTTS-2.5-8bit --quantize 8
-uv run --extra v25 mlx-indextts generate \
-    -m models/mlx-IndexTTS-2.5-8bit -r "mlx_indextts/webui_static/samples/voice_01.wav" \
-    --language en --emotion calm --emo-alpha 0.65 --cfg-rate 0.65 --duration-factor 1.12 --seed 42 \
-    --max-text-tokens 55 -t "The rain stopped, and it grew quiet outside. We walked slowly along the river. A breeze moved through the leaves." \
-    -o output.wav
-```
-
-Use `--language auto` (the default) or select `zh`, `en`, `ja`, `es`, or
-`ar`. The 2.5 Python API is `from mlx_indextts import IndexTTSv25`.
-`IndexTTSv25.stream()` yields a waveform after each completed text segment.
-Use `speaker` to write a versioned `.npz` cache and pass it to `generate -r`.
-
-For 2.5 emotion control, choose an explicit `--emotion`, a separate
-`--emotion-reference-audio`, or text emotion with `--emo-text`. Text emotion
-requires the `qwen` extra and converted Qwen emotion weights supplied with
-`--qwen-model`. `--duration-factor` controls speech duration in the model.
-`--speed` changes playback speed after synthesis.
-
-The upstream weights are distributed under their own model license. See the
-[official model card](https://huggingface.co/IndexTeam/IndexTTS-2.5) for its terms.
 
 ## Python API
 
